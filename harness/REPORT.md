@@ -14,8 +14,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ---
 
-- **Tên đội:** TODO
-- **Thành viên:** TODO *(khớp với `TEAM.md` ở gốc repo)*
+- **Tên đội:** 3thangtay
+- **Thành viên:** Nguyễn Gia Nam, Thiều Thế Ngọc, Trần Trọng Đức Tài
 
 ## 1. Các lựa chọn kiến trúc của đội
 
@@ -23,10 +23,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ### Quan sát và bộ nhớ — `agent/perception.py`, `agent/memory.py`
 
-> Gợi ý: cách chờ DOM ổn định, luật nâng một giả thuyết thành dữ kiện đã xác thực, cách hạ trạng thái form khi trang báo lỗi.
-
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định** — Script kiểm tra đủ các ô đăng nhập và nút gửi trước khi nhập. Nếu giao diện đổi, agent tiếp quản. Khi quan sát, agent chờ DOM ổn định và lọc các phần tử có opacity dưới 0,05. Bộ nhớ lưu bằng chứng từ thẻ ví, giữ mã tem ở dạng giả thuyết đến khi xác nhận mở khóa và đánh dấu biểu mẫu cần kiểm tra lại sau lỗi.
+- **Đánh đổi** — Mỗi lần quan sát cần ít nhất 80 ms yên lặng. Sau ba lần chờ mà trang vẫn bận, agent nhận danh sách thao tác trống để tránh chọn phần tử sắp bị thay thế.
 
 ### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
 
@@ -60,9 +58,11 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
-| `public_case_1` | Bản nền (Baseline) | TODO | TODO | TODO | TODO | TODO | TODO |
+| `public_case_1` | Bản nền (Baseline) | Kịch bản 1/4, model 0/12 | 0,13 / 0 / 0 / 0 | 350.943 / 353.176 / 189.284 | 0,0460893 / 0,0470068 / 0,0266027 | N/A | 3,8/100 |
 | `public_case_1` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
 | `public_case_2` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
+
+Ngày 14/12/2026, nhóm chạy `grade_local` tại commit `673dee7`. Cả ba lượt model thật đều quá hạn 240 giây. Bộ chấm ghi 0 phòng, 0 token và 0 USD cho mỗi lượt quá hạn. Các cột token và chi phí trong bảng dùng tổng token đầu vào và đầu ra cùng chi phí chuẩn từ `ledger.jsonl` trước khi từng lượt bị dừng. Tổng chi phí chuẩn đã ghi nhận là 0,1196988 USD.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
