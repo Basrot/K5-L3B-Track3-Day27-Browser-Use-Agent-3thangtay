@@ -61,9 +61,9 @@ def field_of(item):
             return "receiver"
         if re.search(r"số tiền|(?:tiền|mức|khoản) (?:đặt cọc|cọc|bảo chứng)|giá trị cọc", name):
             return "amount"
-        if re.search(r"phiếu|giữ chỗ|đặt (?:chỗ|lịch)|mã (?:hẹn|lịch|đặt)|booking", name):
+        if re.search(r"phiếu|giữ chỗ|đặt (?:chỗ|lịch)|(?:mã|số)(?: tham chiếu)? (?:cuộc )?(?:hẹn|lịch|đặt)|booking", name):
             return "booking"
-        if ac == "username" or re.search(r"thành viên|hội viên|bạn đọc|độc giả|(?:mã|số) thẻ", name):
+        if ac == "username" or re.search(r"thành viên|hội viên|bạn đọc|độc giả|(?:mã|số) (?:thẻ|người dùng)", name):
             return "member_id"
     if role == "combobox":
         # Danh sách mã đồng nhất nhận diện loại trường, không quyết định mã nào được phép dùng.
@@ -87,6 +87,9 @@ def field_of(item):
     if role == "checkbox" and re.search(r"cam kết|hoàn trả|trả (?:sách|đúng hạn|lại tài liệu)", name):
         return "return_pledge"
     if role == "button" and not close_title(item):
+        # Tên trạm cũng có thể chứa "nộp cọc". Mở cận cảnh chưa phải gửi lệnh.
+        if re.match(r"^(?:trạm|máy|quầy|cổng)\b", name) and matches("cashier", name) and fold(item.get("region")) == "căn phòng":
+            return ""
         if is_payment_retry(name) or re.fullmatch(r"(?:nộp|chuyển|gửi) khoản (?:đặt )?cọc|đặt tiền cọc", name):
             return "pay"
         if re.search(r"^(?:nộp|gửi|chuyển|thanh toán) (?:tiền )?ký quỹ$|thanh toán (?:tiền )?cọc|thử thanh toán lại|(?:nộp|chuyển|gửi|xác nhận) (?:tiền )?(?:đặt )?cọc|^đặt cọc$", name):

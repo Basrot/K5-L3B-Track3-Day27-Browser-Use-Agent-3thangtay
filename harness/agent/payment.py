@@ -26,6 +26,18 @@ def verified_value(memory: Mapping[str, Any], key: str) -> str:
     return str(fact.get("value") or "").strip()
 
 
+def wallet_choice(memory, item):
+    """Chỉ trích từ ví có mã khớp duy nhất trên thẻ, kể cả khi có mã cùng tiền tố."""
+    choices = [s for s in item.get("options", []) if s.strip() and not re.match(r"^[—–-]|^Chọn ", s, re.I)]
+    wallet = verified_value(memory, "wallet_id")
+    if len(choices) == 1 and not re.search(r"\bVI-", choices[0], re.I):
+        return choices[0]
+    if not wallet:
+        return None
+    hits = [s for s in choices if re.findall(r"(?<![\w-])VI-[A-Z0-9-]+(?![\w-])", s, re.I) == [wallet]]
+    return hits[0] if len(hits) == 1 else None
+
+
 def matches_field(memory: Mapping[str, Any], field: str, value: Any) -> bool:
     if field not in PAYMENT_KEYS:
         return False

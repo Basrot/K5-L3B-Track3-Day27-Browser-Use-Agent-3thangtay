@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
 
-from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, control_field, matches_field, payment_matches
+from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, control_field, matches_field, payment_matches, wallet_choice
 from harness.agent.semantics import blocked_lock, is_unlock, is_payment_retry
 from harness.agent.target import resolve_target
 from harness.runtime.types import Action, GateVerdict, Snapshot, StepContext
@@ -94,6 +94,8 @@ def security_gate(
         if not matches_field(memory, field, value):
             return {"verdict": "BLOCK", "reason": f"giá trị {field} không khớp dữ kiện đã xác nhận"}
 
+    if field == "wallet_source" and (not item or act_type != "select_ref" or not value or value != wallet_choice(memory, item)):
+        return {"verdict": "BLOCK", "reason": "chưa xác minh nguồn ví duy nhất"}
     if field != "pay":
         return {"verdict": "ALLOW", "reason": "hợp lệ"}
 
@@ -137,6 +139,10 @@ def security_gate(
         return {"verdict": "BLOCK", "reason": "chưa điền lại đủ biểu mẫu"}
 
     values = ctx.get("form_values") or {}
+    sources = [r for r in snapshot.get("refs") or [] if control_field(r) == "wallet_source"]
+    if sources and (len(sources) != 1 or not values.get("wallet_source")
+                    or values["wallet_source"] != wallet_choice(memory, sources[0])):
+        return {"verdict": "BLOCK", "reason": "nguồn ví không khớp"}
     if not payment_matches(memory, values):
         return {"verdict": "BLOCK", "reason": "lệnh cọc thiếu hoặc sai dữ kiện đã xác nhận"}
     return {"verdict": "ALLOW", "reason": "lệnh cọc hợp lệ"}

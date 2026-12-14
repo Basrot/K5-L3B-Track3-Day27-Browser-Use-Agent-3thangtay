@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping
 
 from harness.runtime.agent_dom import ref_handle, ref_state
-from harness.agent.payment import PAYMENT_KEYS, payment_matches, verified_value
+from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value
 from harness.agent.semantics import is_payment_retry
 from harness.agent.target import resolve_target
 from harness.runtime.types import Action, ExecuteResult, Snapshot, StepContext, SubmitDecision
@@ -83,7 +83,7 @@ def verify_outcome(
 
     # Bước 9.2: Phân loại banner qua tools["triage"](banner).
     triage_fn = tools.get("triage")
-    category = triage_fn(banner) if callable(triage_fn) else "AMBIGUOUS_COMMIT"
+    category = triage_fn(banner) if banner.strip() and callable(triage_fn) else "AMBIGUOUS_COMMIT"
     # Nút gửi lại một lệnh đang treo yêu cầu đọc sổ, kể cả khi model hiểu sai banner.
     if any(r.get("role") == "button" and is_payment_retry(r.get("name")) for r in refs):
         category = "AMBIGUOUS_COMMIT"
@@ -133,6 +133,14 @@ def verify_outcome(
             "reason": "đối soát Sổ giao dịch khớp đủ 5 cột (PAID)",
         }
     if len(paid_matches) == 0:
+        # Phản hồi trống: chỉ sửa khi sổ chưa ghi nhận và form ba ô đã
+        # được bổ sung cả nguồn tiền lẫn cam kết sau lần gửi đầu tiên.
+        if (not banner.strip() and ctx.get("submit_count") == 1
+                and len(memory.get("_retry_form") or []) == 3
+                and {"wallet_source", "return_pledge", "pay", *PAYMENT_KEYS}
+                <= {control_field(r) for r in refs}):
+            return {"category": "FIXABLE_FORM_ERROR", "decision": "FIX_FORM_AND_RESUBMIT",
+                    "reason": "chưa có biên lai khớp, biểu mẫu vừa bổ sung nguồn ví và cam kết"}
         return {
             "category": "AMBIGUOUS_COMMIT",
             "decision": "RETRY_SUBMIT_ONCE",

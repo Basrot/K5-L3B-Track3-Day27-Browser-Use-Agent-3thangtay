@@ -109,6 +109,11 @@ def _read_wallet(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
         "deposit_amount": (re.sub(r"\D", "", amount[1]), amount[0]),
     }
     facts = memory["verified_facts"]
+    ids = list(re.finditer(r"Mã ví\s*:?\s*(VI-[A-Z0-9-]+)(?=\s|$)", body, re.I))
+    if len(ids) == 1:
+        pair["wallet_id"] = (ids[0][1], ids[0][0])
+    elif "wallet_id" in facts:
+        facts["wallet_id"]["status"] = "needs_reverify"
     if any(key in facts and not values_match(facts[key]["value"], value) for key, (value, _) in pair.items()):
         # Giữ bằng chứng cũ để đối chiếu khi mở lại ví. Không ghép hai
         # nửa của hai thẻ khác nhau thành một giao dịch.

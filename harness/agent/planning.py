@@ -5,7 +5,7 @@ import json
 import re
 
 from harness.agent.semantics import RETRY_LABEL, blocked_lock, close_title, field_of, fold, matches, slot_number
-from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value
+from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value, wallet_choice
 
 
 def one(refs, pattern, role="button", region=""):
@@ -449,8 +449,8 @@ def cashier(refs, ctx, close):
     if "wallet_source" in controls and (not values.get("wallet_source") or (
             start is not None and controls["wallet_source"].get("fingerprint") not in filled)):
         wallet = controls["wallet_source"]
-        choices = options(wallet)
-        return action(wallet, "select_ref", choices[0]) if len(choices) == 1 else None
+        choice = wallet_choice(memory, wallet)
+        return action(wallet, "select_ref", choice) if choice else None
     pledge = controls.get("return_pledge")
     if pledge and not pledge.get("checked"):
         return action(pledge, "check_ref")
