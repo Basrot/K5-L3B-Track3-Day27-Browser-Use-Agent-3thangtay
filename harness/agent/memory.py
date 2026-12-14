@@ -210,6 +210,7 @@ def _update_form(snapshot: Snapshot, memory: dict[str, Any], ctx: Mapping[str, A
     # Runner xóa form_values sau đối chiếu. Chỉ lưu lệnh đầu tiên đã xác thực
     # cho nút thử lại của chính lệnh này, không dùng để điền form mới.
     if not ctx.get("submit_count"):
+        memory.pop("_retry_form", None)
         memory.pop("_submitted_payment", None)
         memory.pop("_submit_alerts", None)
     elif ctx.get("submit_count") == 1 and not ctx.get("last_submit_decision"):
@@ -217,6 +218,7 @@ def _update_form(snapshot: Snapshot, memory: dict[str, Any], ctx: Mapping[str, A
         if payment_matches(memory, values):
             memory["_submitted_payment"] = {field: values[field] for field in PAYMENT_KEYS}
             memory["_submit_alerts"] = list(snapshot.get("alerts") or [])
+            memory["_retry_form"] = memory.get("_form_controls")
     events = _read_page_events(memory, ctx)
     controls = [
         r for r in snapshot.get("refs") or []
@@ -258,6 +260,14 @@ def _update_form(snapshot: Snapshot, memory: dict[str, Any], ctx: Mapping[str, A
     checked = all(r.get("checked") is True for r in controls if r.get("role") == "checkbox")
     complete = len(fields) == len(controls) >= 3 and fields <= filled and checked
     if alerts or invalid:
+        # Lỗi tạm thời giữ nguyên banner dù cả ba ô đã được điền lại.
+        if (ctx.get("last_submit_decision") == "RETRY_SUBMIT_ONCE" and ctx.get("ledger_checked")
+                and ctx.get("submit_count") == 1 and not invalid and alerts == memory.get("_submit_alerts")
+                and complete and len(controls) == 3 and signature == memory.get("_retry_form")
+                and payment_matches(memory, memory.get("_submitted_payment") or {})
+                and payment_matches(memory, ctx.get("form_values") or {})):
+            memory["_form_dirty"] = False
+            return
         # Riêng mẫu bổ sung, máy chủ giữ lỗi cũ trên nguồn ví và cam kết.
         extra_fields = {r.get("role") for r in controls if r.get("aria_invalid")}
         corrected = len(invalid) == 2 and extra_fields == {"combobox", "checkbox"} and confirmed_refill(memory, ctx)

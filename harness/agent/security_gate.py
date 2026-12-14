@@ -119,9 +119,17 @@ def security_gate(
         return {"verdict": "ALLOW", "reason": "thử lại đúng lệnh đã đối chiếu"}
 
     if snapshot.get("alerts") or invalid:
-        # Chỉ chấp nhận đúng lỗi cũ của hai ô bổ sung đã được Memory xác nhận.
+        # Tách lệnh chưa được tiếp nhận khỏi lỗi thiếu hai ô bổ sung.
         errors = [list(snapshot.get("alerts") or []), sorted(r.get("fingerprint", "") for r in invalid)]
-        if not (corrected and errors == memory.get("_form_errors") and len(invalid) == 2
+        controls = [r for r in snapshot.get("refs") or []
+                    if r.get("role") in {"textbox", "combobox", "checkbox"}]
+        retry_form = (retry and not invalid and memory.get("_form_dirty") is False
+                      and errors[0] == memory.get("_submit_alerts") and errors == memory.get("_form_errors")
+                      and len(controls) == 3 and {control_field(r) for r in controls} == set(PAYMENT_KEYS)
+                      and sorted((r.get("fingerprint", ""), r.get("native_id", "")) for r in controls)
+                      == memory.get("_retry_form")
+                      and payment_matches(memory, memory.get("_submitted_payment") or {}))
+        if not retry_form and not (corrected and errors == memory.get("_form_errors") and len(invalid) == 2
                 and {r.get("role") for r in invalid} == {"combobox", "checkbox"}
                 and all(r.get("checked") for r in invalid if r.get("role") == "checkbox")):
             return {"verdict": "BLOCK", "reason": "biểu mẫu còn lỗi chưa xử lý"}
