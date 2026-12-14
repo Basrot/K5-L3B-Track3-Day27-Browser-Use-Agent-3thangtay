@@ -112,8 +112,8 @@ def index_shelf(refs):
     if not 3 <= len(images) <= 9:
         return
     buttons = [r for r in refs if r["role"] == "button" and slot_number(r["name"])]
-    # Khi nhãn không có số, chỉ ghép ảnh nếu khung trùng duy nhất với một nút.
-    if not buttons and all(not slot_number(r["name"]) for r in images):
+    # Khi một phía thiếu số, ghép theo khung và kiểm tra mọi số đã hiển thị.
+    if not buttons or all(not slot_number(r["name"]) for r in images):
         pairs = []
         for image in images:
             box = image.get("bbox") or {}
@@ -125,9 +125,15 @@ def index_shelf(refs):
         if len({r["ref"] for _, r in pairs}) != len(images):
             return
         pairs.sort(key=lambda pair: (pair[0]["bbox"]["y"], pair[0]["bbox"]["x"]))
-        for i, pair in enumerate(pairs, 1):
+        ids = [slot_number(a["name"]) or slot_number(b["name"]) for a, b in pairs]
+        if not any(ids):
+            ids = list(range(1, len(images) + 1))
+        elif set(ids) != set(range(1, len(images) + 1)):
+            return
+        for i, pair in zip(ids, pairs):
             for item in pair:
-                item["name"] += f" · vị trí {i}"
+                if not re.search(r"vị trí [1-9]$", item["name"]):
+                    item["name"] += f" · vị trí {i}"
         return
     for group in (images, buttons):
         if sorted(slot_number(r["name"]) or 0 for r in group) != list(range(1, len(images) + 1)):

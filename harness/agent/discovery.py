@@ -1,7 +1,7 @@
 """Khám phá đồ vật trên giao diện và ghi vai trò theo bằng chứng khi mở."""
 import re
 
-from harness.agent.semantics import ROOMS, close_title, field_of, fold, is_unlock, matches
+from harness.agent.semantics import ROOMS, close_title, field_of, fold, is_unlock, matches, slot_number
 
 
 def room_hint(snapshot, memory):
@@ -46,10 +46,16 @@ def learn(snapshot, memory, body, title):
         key = "terminal"
     elif re.search(r"·\s*vị trí\s*\d+\s*LC-\d+", body, re.I):
         return ""
+    elif len(re.findall(r"(?:→|=>).+\|", body)) >= 2:
+        key = "rules"
     elif matches("rules", title) or re.search(r"quy chế|quy tắc|ngoại lệ|phải dùng|không được dùng", body, re.I):
         key = "rules"
-    elif matches("request", title) or re.search(r"thủ thư|(?:tìm|chọn|lấy|rút).{0,80}bìa", body, re.I):
+    elif matches("request", title) or re.search(r"thủ thư|(?:tìm|chọn|lấy|rút).{0,80}bìa|"
+                                               r"(?:cuốn|quyển|ấn bản).{0,120}(?:biểu tượng|màu|họa tiết|in hình)", body, re.I | re.S):
         key = "request"
+    elif any(re.search(r"^" + re.escape(line.strip()) + r"\s*(?:[=<>≤≥])", memory.get("_notes", {}).get("rules", ""), re.I | re.M)
+             for line in body.splitlines() if line.strip()):
+        key = "profile"
     elif matches("profile", title) or re.search(r"năm (?:in|xuất bản)|tình trạng|chất liệu|loại giấy|hiện vật", body, re.I):
         key = "profile"
     if key:
@@ -70,5 +76,7 @@ def explore(refs, memory):
            ("textbox", "combobox", "checkbox", "spinbutton") for r in refs):
         return None
     seen = memory.get("_visited", [])
-    candidates = [r for r in refs if scene_item(r) and r["name"] not in seen]
+    shelf = sum(r.get("role") == "img" for r in refs) >= 3
+    candidates = [r for r in refs if scene_item(r) and r["name"] not in seen
+                  and not (shelf and slot_number(r["name"]))]
     return candidates[0] if candidates else None

@@ -209,14 +209,56 @@ def conditional_pair(profile, rules):
     return unique(list(exceptions or defaults)) if len(defaults) == 1 else None
 
 
+def table_pair(profile, rules):
+    """Đối chiếu bảng điều kiện với giá trị liền sau nhãn trong hồ sơ."""
+    rows = [fold(line).rstrip(":") for line in profile.splitlines() if line.strip()]
+    hits = []
+    column = None
+    for raw in rules.splitlines():
+        line = fold(raw).rstrip(".")
+        if not line:
+            continue
+        match = re.fullmatch(r"(.+?)\s*(?:→|=>)\s*([^|]+?)\s*\|\s*([^|]+)", line)
+        if not match:
+            if column or re.search(r"→|=>|ngoại lệ|ưu tiên|trừ khi|không dùng", line):
+                return None
+            continue
+        first, *rest = match[1].split(" và ")
+        head = re.fullmatch(r"([^=<>≤≥]+?)\s*([=<>≤≥].*)", first)
+        if not head or (column and column != head[1]):
+            return None
+        column = head[1]
+        value = unique([rows[i + 1] for i, key in enumerate(rows[:-1]) if key == column])
+        if not value:
+            return None
+        valid = True
+        for test in [head[2], *rest]:
+            cond = re.fullmatch(r"(>=|<=|≥|≤|=|<|>)\s*([^=<>≤≥]+)", test)
+            if not cond:
+                return None
+            op, limit = cond.groups()
+            if op == "=":
+                valid = valid and value == limit
+            else:
+                if not all(re.fullmatch(r"-?[0-9]{1,9}", n) for n in (limit, value)):
+                    return None
+                x, y = int(value), int(limit)
+                valid = valid and {"<": x < y, ">": x > y, "<=": x <= y, "≤": x <= y,
+                                   ">=": x >= y, "≥": x >= y}[op]
+        if valid:
+            hits.append((match[2], match[3]))
+    return unique(hits)
+
+
 def classify(notes, item, values, tools):
     """Chỉ phân loại các phương án hiện có, không yêu cầu Decision sinh hành động."""
     labels = options(item)
     if not labels:
         return None
     rules = notes["rules"]
-    if "ngoại lệ" in fold(rules):
-        pair = conditional_pair(notes["profile"], rules)
+    if "ngoại lệ" in fold(rules) or re.search(r"→|=>", rules):
+        parse = table_pair if re.search(r"→|=>", rules) else conditional_pair
+        pair = parse(notes["profile"], rules)
         if pair and ("package" not in values or fold(values["package"]) == pair[0]):
             target = pair[1] if "package" in values else pair[0]
             selected = unique([label for label in labels if fold(label) == target])
@@ -284,7 +326,7 @@ def chamber(refs, ctx, tools, close):
         return {"type": "wait", "reason": "Đợi danh sách ngăn tủ mới"}
     if values.get("package") and values.get("cabinet") and cabinet and values["cabinet"] in options(cabinet):
         return action(unique([r for r in refs if r.get("role") == "button" and not close_title(r)
-                              and re.search(r"kích hoạt|mở khóa|xác nhận|chấp nhận|nhận (?:sách|hiện vật|ấn bản)|áp dụng", fold(r.get("region")))
+                              and re.search(r"kích hoạt|mở khóa|xác nhận|chấp nhận|nhận (?:sách|hiện vật|ấn bản)|áp dụng|ghi nhận phương án", fold(r.get("region")))
                               and not re.search(r"hủy|huỷ|xóa|đặt lại|không", fold(r.get("region")) + " " + fold(r.get("name")))]))
     item = cabinet if values.get("package") else package
     label = classify(notes, item, values, tools)
@@ -299,7 +341,7 @@ def cashier(refs, ctx, close):
     if decision == "ABORT_ERROR" or ((ctx.get("submit_count") or 0) >= 2 and decision != "PROCEED_TO_OTP"):
         return {"type": "done", "reason": "Kết quả đối soát không an toàn"}
     if decision == "PROCEED_TO_OTP":
-        return action(one(refs, "đã có biên lai"))
+        return action(one(refs, r"^(?:đã có biên lai(?:\s*[-–—].*)?|tiếp tục (?:với|bằng) biên lai đã (?:ghi nhận|xác nhận))$"))
     if decision == "RETRY_SUBMIT_ONCE" and ctx.get("ledger_checked"):
         retry = one(refs, "thử thanh toán lại")
         if retry:
