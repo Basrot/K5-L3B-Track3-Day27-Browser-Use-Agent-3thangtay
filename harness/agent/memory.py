@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-from harness.agent.semantics import close_title, matches
+from harness.agent.semantics import close_title, is_unlock, matches, slot_number
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, payment_matches
 from harness.runtime.memory_schema import ensure_memory_structure, values_match
 from harness.runtime.types import Snapshot
@@ -142,13 +142,11 @@ def _update_stamp(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None
     actions = memory["tried_actions_log"]
     last = actions[-1] if actions else {}
     previous = memory.pop("_lock_attempt", None)
+    clicked = (previous and len(actions) == previous["action_count"] + 1
+               and last.get("action_type") == "click_ref" and is_unlock(last.get("name"))
+               and last.get("gate_verdict", "ALLOW") == "ALLOW")
     stamp = ""
-    if (
-        previous and completed == previous["completed"] + 1 and last.get("ok")
-        and len(actions) == previous["action_count"] + 1
-        and last.get("action_type") == "click_ref"
-        and re.search(r"^(?:Mở chốt|Mở kh(?:óa|oá)|Xác nhận mã)", last.get("name", ""), re.I)
-    ):
+    if clicked and completed == previous["completed"] + 1 and last.get("ok"):
         stamp = previous["stamp"]
         channel, evidence = "action_result", last["name"]
         # Chốt mở xác nhận cả ba bánh. Bằng chứng này vẫn đúng khi số
@@ -181,8 +179,18 @@ def _update_stamp(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None
         candidates[:] = [item for item in candidates if not isinstance(item, dict) or item.get("key") != "selected_stamp"]
         return
 
+    # Sau click, runner kiểm tra chuyển phòng trước lần quan sát tiếp theo.
+    # Không lập lại cùng tổ hợp nếu chốt vẫn đóng, kể cả khi click DOM báo ok.
+    if clicked and completed == previous["completed"] and (last.get("ok") or
+            last.get("error_code") == "WRONG_COMBINATION"):
+        code = previous["digit"] + previous["stamp"][3:]
+        memory.setdefault("_failed_locks", {})[code] = memory.pop("_book_slot", None)
+        candidates = memory["unverified_hypotheses"]
+        candidates[:] = [x for x in candidates if x.get("key") != "selected_stamp"]
+
     book = re.search(r"(?:Gáy sách in mã tem\s*:|Mã tem (?:trên )?gáy(?: sách)?\s*:|Tem lưu chiểu in trên gáy\s*·\s*vị trí\s*\d+)\s*(LC-\d+)\b", text, re.I)
-    if book:
+    if book and not any(code[1:] == book[1][3:] for code in memory.get("_failed_locks", {})):
+        memory["_book_slot"] = slot_number(last.get("name"))
         _put_unverified(memory, "selected_stamp", book[1], step=step, exact_text=book[0])
 
     wheels = dict(re.findall(r'status "Bánh số (\d+)": "?(\d)"?', snapshot.get("ax_tree") or ""))
@@ -266,7 +274,7 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
         memory["_room"] = rooms
         memory["_notes"] = {}
         memory["_attempts"] = []
-        for key in ("_form_controls", "_form_errors", "_form_dirty", "_refill_start"):
+        for key in ("_failed_locks", "_book_slot", "_reviewed", "_form_controls", "_form_errors", "_form_dirty", "_refill_start"):
             memory.pop(key, None)
     close = [close_title(r) for r in snapshot.get("refs") or [] if close_title(r)]
     if len(close) != 1:

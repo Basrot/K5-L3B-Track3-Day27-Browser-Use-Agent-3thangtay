@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping
 
 from harness.agent.planning import plan
-from harness.agent.semantics import field_of
+from harness.agent.semantics import field_of, is_unlock
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -52,11 +52,14 @@ def run_agent_step(
         return {"type": "wait", "reason": "Cần quan sát lại khi trang có tham chiếu."}
     if ctx.get("last_submit_decision") == "ABORT_ERROR":
         return {"type": "done", "reason": "Dừng theo kết quả đối soát"}
-    if repeats < 2:
+    memory = ctx.get("memory") or {}
+    if repeats < 2 or memory.get("_failed_locks"):
         planned = plan(snapshot, route, ctx, llm_tools)
         if planned:
             return planned
 
+    if repeats and int(ctx.get("step_index") or 0) >= int(ctx.get("max_steps") or 60) - 2:
+        return {"type": "done", "reason": "Thiếu bước để phục hồi trạng thái lặp"}
     system_prompt = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
     if repeats:
@@ -74,6 +77,9 @@ def run_agent_step(
         action = response.get("parsed") if isinstance(response, Mapping) else None
         action_type = action.get("type") if isinstance(action, Mapping) else None
         if isinstance(action_type, str) and action_type in ACTION_TYPES:
+            if action_type == "set_lock_wheels" or (action_type == "visual_triage_shelf"
+                    and not route.get("use_visual_decision")):
+                return {"type": "wait", "reason": "Thiếu bằng chứng để dùng công cụ"}
             if action_type == "done":
                 # Runtime tự phát hiện khi qua phòng. Không kết thúc từ một dự đoán đơn lẻ.
                 user_text += "\nPhòng chưa hoàn thành. Chọn thao tác tiếp theo có bằng chứng hoặc wait nếu chưa rõ."
@@ -86,6 +92,8 @@ def run_agent_step(
                 if not item:
                     user_text += "\nChọn ref có trong snapshot hiện tại."
                     continue
+                if action_type == "click_ref" and is_unlock(item.get("name")):
+                    return {"type": "wait", "reason": "Cần đối chiếu các bánh số trước khi mở"}
                 field = field_of(item)
                 if field:
                     result["field"] = field

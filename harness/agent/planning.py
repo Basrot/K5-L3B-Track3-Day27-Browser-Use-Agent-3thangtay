@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from harness.agent.semantics import close_title, field_of, fold, matches
+from harness.agent.semantics import blocked_lock, close_title, field_of, fold, matches, slot_number
 from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value
 
 
@@ -69,26 +69,63 @@ def login(refs, ctx):
     return action(submit)
 
 
-def catalog(refs, ctx, route, close):
+def turn_wheel(refs, wheels, target, ctx):
+    current = wheels["digit"] + wheels["stamp"][3:]
+    deltas = [(int(b) - int(a)) % 10 for a, b in zip(current, target)]
+    remaining = int(ctx.get("max_steps") or 60) - int(ctx.get("step_index") or 1)
+    if sum(min(d, 10 - d) for d in deltas) > remaining:
+        return {"type": "done", "reason": "Không đủ bước để hoàn tất và xác nhận"}
+    for index, delta in enumerate(deltas, 1):
+        if delta:
+            up = one(refs, rf"^Bánh số {index}: tăng$")
+            down = one(refs, rf"^Bánh số {index}: giảm$")
+            return action((down or up) if delta > 5 else (up or down))
+    return None
+
+
+def inspect_shelf(refs, request, failed, tools, route):
+    # Chỉ cho phép chọn nút sách còn lại, không giao quyền mở khóa cho chat.
+    choices = {r["ref"]: r["name"] for r in refs if r.get("role") == "button"
+               and slot_number(r.get("name")) and slot_number(r["name"]) not in failed.values()}
+    if not choices:
+        return None
+    response = tools["call_chat"](
+        system_prompt=tools["compose_system_prompt"]("muc_luc"),
+        user_text="Đối chiếu ảnh với mô tả. Chỉ trả click_ref từ danh sách nếu chắc chắn, nếu không trả wait. "
+                  + json.dumps({"description": request, "buttons": choices}, ensure_ascii=False),
+        model=route.get("model") or "", reasoning_effort=route.get("reasoning_effort") or "default",
+        send_image=True, temperature=0.0, max_output_tokens=96)
+    result = response.get("parsed") if isinstance(response, dict) else None
+    if isinstance(result, dict) and result.get("type") == "click_ref" and str(result.get("ref")) in choices:
+        return {"type": "click_ref", "ref": result["ref"]}
+    return {"type": "wait", "reason": "Chưa xác định được bìa sách"}
+
+
+def catalog(refs, ctx, route, close, tools):
     mem = ctx.get("memory") or {}
     request = mem.get("_notes", {}).get("request")
     digit = verified_value(mem, "drawer_digit")
     stamp = next((x.get("value", "") for x in mem.get("unverified_hypotheses", [])
                   if x.get("key") == "selected_stamp" and x.get("status") == "unverified"), "")
+    failed = mem.get("_failed_locks", {})
+    if len(failed) >= 2:
+        return {"type": "done", "reason": "Dừng sau hai tổ hợp khác nhau bị từ chối"}
     if close:
         pull = one(refs, r"^(Kéo|Mở|Rút) (ngăn|hộc|thẻ)")
         unlock = one(refs, r"^(Mở chốt|Mở kh[oó][aá]|Xác nhận mã)")
         if pull and not digit:
             return action(pull)
         if unlock:
+            if failed and not stamp:
+                return action(close)
             if not re.fullmatch(r"LC-\d{2}", stamp) or not re.fullmatch(r"\d", digit):
                 return None
             wheels = mem.get("_lock_attempt")
             if not wheels:
                 return None
             if wheels["digit"] == digit and wheels["stamp"] == stamp:
-                return action(unlock)
-            return {"type": "set_lock_wheels", "code": digit + stamp[3:]}
+                return action(close if blocked_lock(mem, wheels) else unlock)
+            return turn_wheel(refs, wheels, digit + stamp[3:], ctx)
         return action(close)
     if not request:
         return action(prop(refs, "request"))
@@ -96,6 +133,11 @@ def catalog(refs, ctx, route, close):
         return action(prop(refs, "drawer"))
     if stamp:
         return action(prop(refs, "lock"))
+    if route.get("send_image") and (failed or not route.get("use_visual_decision")):
+        if mem.get("_reviewed", 0) >= 2:
+            return {"type": "done", "reason": "Không có thêm bằng chứng thị giác"}
+        mem["_reviewed"] = mem.get("_reviewed", 0) + 1
+        return inspect_shelf(refs, request, failed, tools, route)
     if not route.get("use_visual_decision"):
         return None if route.get("send_image") else action(prop(refs, "lamp"))
     # Đọc kết quả do runtime cung cấp, tuyệt đối không chọn vị trí từ văn bản trang.
@@ -239,7 +281,7 @@ def plan(snapshot, route, ctx, tools):
     if room == "thu_ngan":
         return cashier(refs, ctx, close)
     if room == "muc_luc":
-        return catalog(refs, ctx, route, close)
+        return catalog(refs, ctx, route, close, tools)
     if room == "khi_ap":
         return chamber(refs, ctx, tools, close)
     return None

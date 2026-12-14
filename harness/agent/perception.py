@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from harness.agent.semantics import index_shelf
 from harness.runtime.agent_dom import aria_tree, collect_raw, wait_dom_settled
 from harness.runtime.types import MAX_SNAPSHOT_CHARS, RefItem, Snapshot
 
@@ -60,6 +61,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
             "fingerprint": it["fingerprint"],
         })
 
+    index_shelf(refs)
     return {
         "snapshot_id": snap_id,
         "refs": refs,

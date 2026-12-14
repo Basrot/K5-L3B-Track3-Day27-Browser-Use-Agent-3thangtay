@@ -1,9 +1,36 @@
 """Mô-đun [1] — Kịch bản Playwright thuần $0 cho Tiền Sảnh & cờ chuyển quyền sang Agent (`harness/pipelines/script_pipeline.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
+from harness.agent.semantics import field_of, fold, matches
 from harness.runtime.agent_dom import collect_raw, wait_dom_settled
+
+
+def _label_controls(page, items):
+    """Chỉ dùng mẫu có nhãn mã tường minh và đúng một nút gửi cùng vùng."""
+    visible = [r for r in items if float(r["opacity"]) >= 0.05]
+    boxes = [r for r in visible if r["role"] == "textbox"]
+    submits = [r for r in visible if r["role"] == "button" and r["input_type"] == "submit"]
+    if len(boxes) != 3 or len(submits) != 1 or len({r["region"] for r in boxes + submits}) != 1:
+        return {}
+    submit = submits[0]["accessible_name"]
+    if not re.fullmatch(r"tiếp tục|đăng nhập|xác thực|kiểm tra thẻ|vào kho", fold(submit)):
+        return {}
+    controls = {"btn-checkin-submit": page.get_by_role("button", name=submit, exact=True)}
+    for item in boxes:
+        label = item["accessible_name"]
+        field = field_of({**item, "name": label})
+        if field == "password":
+            control = page.get_by_label(label, exact=True)
+        elif field in ("member_id", "booking") and re.match(r"^(mã|id) ", fold(label)):
+            control = page.get_by_role("textbox", name=label, exact=True)
+        else:
+            return {}
+        key = {"member_id": "member-id", "booking": "booking-ref", "password": "member-password"}[field]
+        controls[key] = control
+    return controls if len(controls) == 4 else {}
 
 
 def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, Any]:
@@ -28,12 +55,16 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
         raw = collect_raw(page, "login")
         if raw.get("busy") or raw.get("pending_fetch"):
             return fallback
-        name = "Trạm kiểm thẻ thành viên"
+        kiosks = [r["accessible_name"] for r in raw["items"] if r["role"] == "button"
+                  and matches("login", r["accessible_name"]) and float(r["opacity"]) >= 0.05]
+        if len(kiosks) > 1:
+            return fallback
+        name = kiosks[0] if kiosks else "Trạm kiểm thẻ thành viên"
         kiosk = page.get_by_role("button", name=name, exact=True)
         count = kiosk.count()
         if count:
-            matches = [it for it in raw["items"] if it["role"] == "button" and it["accessible_name"] == name]
-            if (count != 1 or len(matches) != 1 or float(matches[0]["opacity"]) < 0.05
+            candidates = [it for it in raw["items"] if it["role"] == "button" and it["accessible_name"] == name]
+            if (count != 1 or len(candidates) != 1 or float(candidates[0]["opacity"]) < 0.05
                     or not kiosk.is_visible() or not kiosk.is_enabled()):
                 return fallback
             kiosk.click(timeout=600)
@@ -46,14 +77,18 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
             item["native_id"] for item in raw["items"]
             if float(item["opacity"]) >= 0.05
         }
-        controls = {}
-        for control_id in (*fields, "btn-checkin-submit"):
-            control = page.locator("#" + control_id)
-            if control_id not in visible_ids or control.count() != 1 or not control.is_visible():
+        ids = (*fields, "btn-checkin-submit")
+        if set(ids) <= visible_ids:
+            controls = {key: page.locator("#" + key) for key in ids}
+        else:
+            controls = _label_controls(page, raw["items"])
+            if not controls:
+                return fallback
+        for control_id, control in controls.items():
+            if control.count() != 1 or not control.is_visible():
                 return fallback
             if not control.is_enabled() or (control_id in fields and not control.is_editable()):
                 return fallback
-            controls[control_id] = control
 
         if controls["member-password"].get_attribute("type") != "password":
             return fallback

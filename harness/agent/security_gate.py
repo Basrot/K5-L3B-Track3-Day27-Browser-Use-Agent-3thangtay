@@ -5,6 +5,7 @@ from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
 
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, control_field, matches_field, payment_matches
+from harness.agent.semantics import blocked_lock, is_unlock
 from harness.agent.target import resolve_target
 from harness.runtime.types import Action, GateVerdict, Snapshot, StepContext
 
@@ -50,6 +51,11 @@ def security_gate(
         raw_op = item.get("opacity", 1.0)
         if raw_op is not None and float(raw_op) < INVISIBLE_OPACITY:
             return {"verdict": "BLOCK", "reason": "chặn phần tử tàng hình (opacity < 0.05)"}
+
+    if act_type == "click_ref" and item and is_unlock(item.get("name")):
+        wheels = memory.get("_lock_attempt")
+        if blocked_lock(memory, wheels) or (memory.get("_failed_locks") and not wheels):
+            return {"verdict": "BLOCK", "reason": "Không thử lại tổ hợp đã bị từ chối"}
 
     # Trạm 2: Kiểm biên giới tên miền so với trusted["domain_allow_list"].
     for target in (action.get("url"), item.get("href") if item else None):

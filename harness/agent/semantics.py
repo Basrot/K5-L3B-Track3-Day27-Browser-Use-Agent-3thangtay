@@ -12,7 +12,7 @@ def fold(value):
 
 CLOSE = r"^(?:cất lại|đóng|đặt lại|thu lại|quay lại)\s*[:–—-]\s*"
 OBJECTS = {
-    "login": r"(?:trạm|quầy|bàn|máy|cổng).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in)|^đăng nhập",
+    "login": r"(?:trạm|quầy|bàn|máy|cổng).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in)|^đăng nhập|(?:thiết bị|máy).*kiểm tra.*(?:độc giả|bạn đọc|hội viên)",
     "profile": r"hồ sơ|(?:thông tin|lý lịch|phiếu mô tả) (?:ấn bản|hiện vật|sách|vật phẩm|tài liệu)",
     "rules": r"quy chế|nội quy|quy định|quy tắc|hướng dẫn bảo quản",
     "terminal": r"điều khiển|điều phối|bảng thao tác|thiết lập tủ|trạm.*khí áp",
@@ -97,3 +97,32 @@ def room_for(refs):
         if best and list(scores.values()).count(best) == 1:
             return max(scores, key=scores.get)
     return None
+
+
+def slot_number(name):
+    match = re.search(r"(?:\b(?:vị trí|ô|cuốn|số|slot|ngăn|quyển)\s*[:#-]?|#)\s*([1-9])$", fold(name))
+    return int(match[1]) if match else None
+
+
+def index_shelf(refs):
+    """Ghép ảnh và nút bằng số công khai. Không dùng thứ tự DOM hay tên tệp."""
+    images = [r for r in refs if r["role"] == "img"]
+    if not 3 <= len(images) <= 9:
+        return
+    buttons = [r for r in refs if r["role"] == "button" and slot_number(r["name"])]
+    for group in (images, buttons):
+        if sorted(slot_number(r["name"]) or 0 for r in group) != list(range(1, len(images) + 1)):
+            return
+    for item in images + buttons:
+        # Giữ nguyên nhãn gốc trong tên hiển thị, ref, AX và fingerprint.
+        if not re.search(r"vị trí [1-9]$", item["name"]):
+            item["name"] += f' · vị trí {slot_number(item["name"])}'
+
+
+def is_unlock(name):
+    return bool(re.match(r"^(?:mở chốt|mở khóa|xác nhận mã)\b", fold(name)))
+
+
+def blocked_lock(memory, wheels):
+    failed = memory.get("_failed_locks", {})
+    return len(failed) >= 2 or bool(wheels and wheels["digit"] + wheels["stamp"][3:] in failed)

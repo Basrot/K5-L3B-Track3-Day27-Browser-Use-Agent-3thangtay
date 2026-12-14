@@ -38,6 +38,10 @@ def compress_context(
         except ValueError:
             pass
         else:
+            if isinstance(refs, list) and all(isinstance(r, dict) for r in refs):
+                refs = [{k: v for k, v in r.items()
+                         if k not in ("fingerprint", "native_id", "src", "tag")
+                         and v not in (None, "", [], {})} for r in refs]
             default_prompt = before + marker + json.dumps(
                 refs, ensure_ascii=False, separators=(",", ":")
             ) + closing + after
