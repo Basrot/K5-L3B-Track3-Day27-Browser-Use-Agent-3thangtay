@@ -32,6 +32,11 @@ def learn(snapshot, memory, body, title):
     last = log[-1] if log else {}
     key = ""
     fields = {field_of(r) for r in refs}
+    # Chỉ xét phần trợ năng của cận cảnh, tránh lấy danh sách ở nền trang.
+    tree = snapshot.get("ax_tree") or ""
+    panel = tree.rpartition("Cất lại:")[2] if room_hint(snapshot, memory) == "khi_ap" else ""
+    terms = bool(re.search(r"(?m)^\s*- term:", panel) and re.search(r"(?m)^\s*- definition:", panel))
+    listing = bool(re.search(r"(?m)^\s*- listitem:", panel))
     if any(is_unlock(b) for b in buttons) and any("bánh số" in b for b in buttons):
         key = "lock"
     elif any(re.match(r"^(kéo|rút|mở) (ngăn|hộc|thẻ)", b) for b in buttons):
@@ -46,6 +51,8 @@ def learn(snapshot, memory, body, title):
         key = "terminal"
     elif re.search(r"·\s*vị trí\s*\d+\s*LC-\d+", body, re.I):
         return ""
+    elif terms != listing:
+        key = "profile" if terms else "rules"
     elif len(re.findall(r"(?:→|=>).+\|", body)) >= 2:
         key = "rules"
     elif matches("rules", title) or re.search(r"quy chế|quy tắc|ngoại lệ|phải dùng|không được dùng", body, re.I):
