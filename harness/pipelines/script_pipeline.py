@@ -3,54 +3,72 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from harness.runtime.agent_dom import collect_raw, wait_dom_settled
+
 
 def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, Any]:
-    """Thử chạy kịch bản Playwright cố định ($0, < 1s) ở Tiền Sảnh; nhường cho Agent khi cấu trúc DOM biến đổi.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Pipeline   # $0, không gọi LLM
-
-    Bản nền đang chạy (Naive Baseline):
-      Mở nút "Trạm kiểm thẻ thành viên" (nếu đang hiện) rồi điền 3 ô cơ bản (`#member-id`,
-      `#member-password`, `#booking-ref`) và bấm `#btn-checkin-submit` để qua ngay Phòng 0 trên
-      `public_case_1` từ phút đầu. Nếu thiếu bất kỳ selector nào (ví dụ giao diện v2 trên
-      `public_case_2` / đề ẩn), trả `{"ok": False, "passed": False, "fallback_to_agent": True}`
-      để `harness/runtime/runner.py` chuyển mượt sang vòng lặp Agent.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Trên UI tĩnh có đủ 4 selector duy nhất: hoàn tất Phòng 0 trong < 1s với $0 LLM (`ok=True`, `passed=True`).
-      - Trên UI biến đổi (đổi id ngẫu nhiên / đổi thứ tự ô): không crash, không bấm nhầm, trả ngay
-        `fallback_to_agent=True` để Agent đọc nhãn `<label>` thật và dùng `{{VAULT_PASSWORD}}`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Nên mở rộng script Playwright dò nhãn ngữ nghĩa (`get_by_label`) để giải cả UI biến đổi với $0,
-      hay giữ script thật gọn rồi chuyển nhanh `fallback_to_agent=True`? Ghi rõ đánh đổi vào `harness/REPORT.md`.
-    """
-    kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-    if kiosk_btn.count() == 1:
-        kiosk_btn.click(timeout=2000)
-
-    required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
-
-    # [Bước TODO 1.1]: Kiểm tra tính duy nhất & trạng thái hiển thị của từng selector trước khi thao tác;
-    # có thể bổ sung nhánh dò theo nhãn `<label>` an toàn nếu đội chọn mở rộng script $0.
-    if any(page.locator(sel).count() != 1 for sel in required_selectors):
-        return {
-            "ok": False,
-            "passed": False,
-            "error_code": "NOT_FOUND",
-            "fallback_to_agent": True,
-            "detail": f"Selector cứng không khớp ({required_selectors}) → chuyển sang vòng lặp Agent.",
+    """Chỉ gửi mẫu đăng nhập quen thuộc sau khi kiểm tra đủ bốn điều khiển."""
+    fallback = {
+        "ok": False,
+        "passed": False,
+        "error_code": "NOT_FOUND",
+        "fallback_to_agent": True,
+        "detail": "Giao diện đăng nhập chưa sẵn sàng hoặc đã thay đổi.",
+    }
+    try:
+        fields = {
+            "member-id": "member_id",
+            "member-password": "password",
+            "booking-ref": "booking_code",
         }
+        if not all(credentials.get(key) for key in fields.values()):
+            return fallback
 
-    page.fill("#member-id", str(credentials["member_id"]))
-    page.fill("#member-password", str(credentials["password"]))
-    page.fill("#booking-ref", str(credentials["booking_code"]))
-    page.click("#btn-checkin-submit")
+        # Playwright vẫn coi nút opacity:0 là visible. Dùng opacity hiệu dụng của DOM.
+        raw = collect_raw(page, "login")
+        if raw.get("busy") or raw.get("pending_fetch"):
+            return fallback
+        name = "Trạm kiểm thẻ thành viên"
+        kiosk = page.get_by_role("button", name=name, exact=True)
+        count = kiosk.count()
+        if count:
+            matches = [it for it in raw["items"] if it["role"] == "button" and it["accessible_name"] == name]
+            if (count != 1 or len(matches) != 1 or float(matches[0]["opacity"]) < 0.05
+                    or not kiosk.is_visible() or not kiosk.is_enabled()):
+                return fallback
+            kiosk.click(timeout=600)
+            if not wait_dom_settled(page, quiet_ms=80, timeout_ms=400).get("settled"):
+                return {**fallback, "error_code": "TIMEOUT"}
+            raw = collect_raw(page, "login")
+            if raw.get("busy") or raw.get("pending_fetch"):
+                return fallback
+        visible_ids = {
+            item["native_id"] for item in raw["items"]
+            if float(item["opacity"]) >= 0.05
+        }
+        controls = {}
+        for control_id in (*fields, "btn-checkin-submit"):
+            control = page.locator("#" + control_id)
+            if control_id not in visible_ids or control.count() != 1 or not control.is_visible():
+                return fallback
+            if not control.is_enabled() or (control_id in fields and not control.is_editable()):
+                return fallback
+            controls[control_id] = control
+
+        if controls["member-password"].get_attribute("type") != "password":
+            return fallback
+        for control_id, key in fields.items():
+            controls[control_id].fill(str(credentials[key]), timeout=500)
+        controls["btn-checkin-submit"].click(timeout=600)
+    except Exception as exc:
+        # Giao diện có thể bị dựng lại giữa lúc kiểm tra và thao tác.
+        code = "TIMEOUT" if type(exc).__name__ == "TimeoutError" else "STALE_REF"
+        return {**fallback, "error_code": code}
+
     return {
         "ok": True,
         "passed": True,
         "error_code": "OK",
         "fallback_to_agent": True,
-        "detail": "Bản nền đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
+        "detail": "Đã gửi biểu mẫu Tiền Sảnh bằng script.",
     }

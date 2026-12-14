@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from harness.agent.planning import plan
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -13,18 +14,51 @@ ACTION_TYPES = frozenset({
 })
 
 
+def _attempts(snapshot, ctx):
+    """So sánh trạng thái thực, bỏ qua số thứ tự ref thay đổi sau mỗi lần chụp."""
+    memory = ctx.get("memory", {})
+    refs = tuple((r.get("fingerprint"), r.get("checked"), r.get("aria_invalid"),
+                  tuple(r.get("options") or ())) for r in snapshot.get("refs") or [])
+    verified = memory.get("verified_facts") or {}
+    entries = verified.items() if isinstance(verified, Mapping) else enumerate(verified)
+    facts = tuple((k, v.get("value"), v.get("status")) for k, v in entries
+                  if isinstance(v, Mapping))
+    candidates = tuple((v.get("key"), v.get("value")) for v in memory.get("unverified_hypotheses", [])
+                       if isinstance(v, Mapping))
+    state = (snapshot.get("text"), tuple(snapshot.get("statuses") or ()), refs,
+             tuple(sorted((ctx.get("form_values") or {}).items())), ctx.get("submit_count"),
+             ctx.get("last_submit_decision"), tuple(memory.get("_notes", {}).items()), facts, candidates,
+             tuple(snapshot.get("alerts") or ()), '"vision_shelf_result"' in ctx.get("compressed_prompt", ""))
+    # Chỉ giữ dấu vết trong phiên, tránh lưu thêm nội dung form và trang.
+    state = hash(str(state))
+    recent = memory.setdefault("_attempts", [])
+    repeats = sum(previous == state for previous in recent)
+    recent.append(state)
+    del recent[:-8]
+    return repeats
+
+
 def run_agent_step(
     snapshot: Snapshot,
     route: Mapping[str, Any],
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any]:
+    repeats = _attempts(snapshot, ctx)
+    if repeats >= 3:
+        return {"type": "done", "reason": "Trạng thái lặp lại sau khi thử phục hồi"}
     if not snapshot.get("refs"):
         return {"type": "wait", "reason": "Cần quan sát lại khi trang có tham chiếu."}
+    if repeats < 2:
+        planned = plan(snapshot, route, ctx, llm_tools)
+        if planned:
+            return planned
 
     system_prompt = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
-    for _ in range(2):
+    if repeats:
+        user_text += "\nTrạng thái lặp. Đọc lại bằng chứng, không lặp thao tác không tiến triển."
+    for _ in range(1 if repeats else 2):
         response = llm_tools["call_chat"](
             system_prompt=system_prompt,
             user_text=user_text,
@@ -37,7 +71,17 @@ def run_agent_step(
         action = response.get("parsed") if isinstance(response, Mapping) else None
         action_type = action.get("type") if isinstance(action, Mapping) else None
         if isinstance(action_type, str) and action_type in ACTION_TYPES:
-            return dict(action)
+            # Không cho đầu ra chat ghi đè field, tên hoặc vùng của ref đã quan sát.
+            result = dict(action)
+            result.pop("field", None)
+            if action_type.endswith("_ref"):
+                item = next((r for r in snapshot["refs"] if r.get("ref") == result.get("ref")), None)
+                if not item:
+                    user_text += "\nChọn ref có trong snapshot hiện tại."
+                    continue
+                for key in ("name", "role", "region"):
+                    result[key] = item.get(key, "")
+            return result
         user_text += "\nPhản hồi trước sai định dạng. Trả đúng một đối tượng JSON hành động theo giao thức."
 
-    return {"type": "wait", "reason": "Không nhận được hành động JSON hợp lệ sau hai lần gọi."}
+    return {"type": "wait", "reason": "Không nhận được hành động JSON hợp lệ trong lượt này."}
