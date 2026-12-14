@@ -51,6 +51,9 @@ def learn(snapshot, memory, body, title):
         key = "terminal"
     elif re.search(r"·\s*vị trí\s*\d+\s*LC-\d+", body, re.I):
         return ""
+    elif room_hint(snapshot, memory) == "muc_luc" and re.search(r"\n\s*[—–]\s*\S[^\n]*$", body):
+        # Mảnh giấy có chữ ký trong phòng tìm sách, kể cả khi không có tiêu đề quen thuộc.
+        key = "request"
     elif terms != listing:
         key = "profile" if terms else "rules"
     elif len(re.findall(r"(?:→|=>).+\|", body)) >= 2:

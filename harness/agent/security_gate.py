@@ -5,7 +5,7 @@ from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
 
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, control_field, matches_field, payment_matches
-from harness.agent.semantics import blocked_lock, is_unlock
+from harness.agent.semantics import blocked_lock, is_unlock, is_payment_retry
 from harness.agent.target import resolve_target
 from harness.runtime.types import Action, GateVerdict, Snapshot, StepContext
 
@@ -110,7 +110,7 @@ def security_gate(
         return {"verdict": "BLOCK", "reason": "chưa đủ điều kiện gửi lại hoặc đã hết lượt"}
 
     invalid = [r for r in snapshot.get("refs") or [] if r.get("aria_invalid")]
-    retry_button = item and "thử thanh toán lại" in str(item.get("name") or "").casefold()
+    retry_button = item and is_payment_retry(item.get("name"))
     if retry_button:
         # Nút riêng gửi lại lệnh đang treo, không đọc giá trị của một form khác.
         if (not retry or invalid or list(snapshot.get("alerts") or []) != memory.get("_submit_alerts")

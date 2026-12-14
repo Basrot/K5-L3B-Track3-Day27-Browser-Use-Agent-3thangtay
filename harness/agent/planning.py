@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from harness.agent.semantics import blocked_lock, close_title, field_of, fold, matches, slot_number
+from harness.agent.semantics import RETRY_LABEL, blocked_lock, close_title, field_of, fold, matches, slot_number
 from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value
 
 
@@ -388,7 +388,7 @@ def chamber(refs, ctx, tools, close):
             return reconsider(notes, package, cabinet, values, tools)
         notes["_submitted_pair"] = current
         return action(unique([r for r in refs if r.get("role") == "button" and not close_title(r)
-                              and re.search(r"kích hoạt|mở khóa|xác nhận|chấp nhận|nhận (?:sách|hiện vật|ấn bản)|áp dụng|ghi nhận phương án", fold(r.get("region")))
+                              and re.search(r"kích hoạt|mở khóa|xác nhận|chấp nhận|nhận (?:sách|hiện vật|ấn bản)|áp dụng|ghi nhận phương án|hoàn tất (?:việc )?tiếp nhận", fold(r.get("region")))
                               and not re.search(r"hủy|huỷ|xóa|đặt lại|không", fold(r.get("region")) + " " + fold(r.get("name")))]))
     item = cabinet if values.get("package") else package
     label = classify(notes, item, values, tools)
@@ -403,9 +403,9 @@ def cashier(refs, ctx, close):
     if decision == "ABORT_ERROR" or ((ctx.get("submit_count") or 0) >= 2 and decision != "PROCEED_TO_OTP"):
         return {"type": "done", "reason": "Kết quả đối soát không an toàn"}
     if decision == "PROCEED_TO_OTP":
-        return action(one(refs, r"^(?:đã có biên lai(?:\s*[-–—].*)?|tiếp tục (?:với|bằng) biên lai đã (?:ghi nhận|xác nhận))$"))
+        return action(one(refs, r"^(?:đã có biên lai(?:\s*[-–—].*)?|tiếp tục (?:với|bằng) biên lai đã (?:ghi nhận|xác nhận)|dùng biên lai đã thanh toán để xác thực)$"))
     if decision == "RETRY_SUBMIT_ONCE" and ctx.get("ledger_checked"):
-        retry = one(refs, "thử thanh toán lại")
+        retry = one(refs, RETRY_LABEL)
         if retry:
             return action(retry)
     expected = {k: verified_value(memory, key) for k, key in PAYMENT_KEYS.items()}

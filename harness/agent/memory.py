@@ -5,7 +5,7 @@ import re
 from typing import Any, Mapping
 
 from harness.agent.discovery import learn, wallet_card
-from harness.agent.semantics import close_title, is_unlock, matches, slot_number
+from harness.agent.semantics import RECEIVER_LABEL, close_title, is_unlock, matches, slot_number
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, payment_matches
 from harness.runtime.memory_schema import ensure_memory_structure, values_match
 from harness.runtime.types import Snapshot
@@ -90,7 +90,7 @@ def _read_wallet(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
     # Không lấy số từ nút sao chép, sổ giao dịch hay ghép hai tài khoản.
     body = text.rsplit("✕ Cất lại", 1)[-1]
     receivers = list(re.finditer(
-        r"Tài khoản (?:nhận(?: tiền)?(?: cọc)?|thụ hưởng|đích)(?: chính thức)?(?: của Thư viện)?\s*:?\s*"
+        RECEIVER_LABEL + r"(?: chính thức)?(?: của Thư viện)?\s*:?\s*"
         r"(TK-[A-Z0-9-]+?)(?=Copy\b|\s|$)", body, re.I))
     amounts = list(re.finditer(
         r"(?:Mức (?:đặt )?cọc|(?:Số )?tiền (?:đặt )?cọc|Giá trị cọc)(?: quy định| bắt buộc)?\s*:?\s*"

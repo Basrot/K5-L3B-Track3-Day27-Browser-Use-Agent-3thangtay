@@ -11,8 +11,10 @@ def fold(value):
 
 
 CLOSE = r"^(?:cất lại|đóng|đặt lại|thu lại|quay lại)\s*[:–—-]\s*"
+RECEIVER_LABEL = r"(?:số )?(?:tài khoản|tk) (?:tiếp nhận|nhận(?: tiền)?(?: cọc)?|thụ hưởng|đích)"
+RETRY_LABEL = r"^(?:chưa ghi nhận\s*[-–—]\s*)?(?:thử thanh toán lại|gửi lại lệnh (?:đặt )?cọc)$"
 OBJECTS = {
-    "login": r"(?:trạm|quầy|bàn|máy|cổng).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in)|^đăng nhập|(?:thiết bị|máy).*kiểm tra.*(?:độc giả|bạn đọc|hội viên)",
+    "login": r"(?:trạm|quầy|bàn|máy|cổng).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in|đối chiếu danh tính|ghi danh)|^đăng nhập|(?:thiết bị|máy).*kiểm tra.*(?:độc giả|bạn đọc|hội viên)",
     "profile": r"hồ sơ|(?:thông tin|lý lịch|phiếu mô tả) (?:ấn bản|hiện vật|sách|vật phẩm|tài liệu)",
     "rules": r"quy chế|nội quy|quy định|quy tắc|hướng dẫn bảo quản",
     "terminal": r"điều khiển|điều phối|bảng thao tác|thiết lập tủ|trạm.*khí áp",
@@ -29,6 +31,10 @@ ROOMS = {
     "muc_luc": ("request", "drawer", "lamp", "lock"),
     "thu_ngan": ("wallet", "cashier"),
 }
+
+
+def is_payment_retry(label):
+    return bool(re.fullmatch(RETRY_LABEL, fold(label)))
 
 
 def matches(kind, label):
@@ -51,26 +57,31 @@ def field_of(item):
     if role in ("textbox", "spinbutton"):
         if item.get("input_type") == "password":
             return "password"
-        if re.search(r"tài khoản (?:thụ hưởng|nhận|đích)|người nhận|bên nhận|số tk nhận", name):
+        if re.search(RECEIVER_LABEL + r"|người nhận|bên nhận", name):
             return "receiver"
-        if re.search(r"số tiền|tiền (?:đặt )?cọc|mức (?:đặt )?cọc|giá trị cọc", name):
+        if re.search(r"số tiền|(?:tiền|mức|khoản) (?:đặt cọc|cọc|bảo chứng)|giá trị cọc", name):
             return "amount"
-        if re.search(r"phiếu|đặt (?:chỗ|lịch)|mã (?:hẹn|lịch|đặt)|booking", name):
+        if re.search(r"phiếu|giữ chỗ|đặt (?:chỗ|lịch)|mã (?:hẹn|lịch|đặt)|booking", name):
             return "booking"
         if ac == "username" or re.search(r"thành viên|hội viên|bạn đọc|độc giả|(?:mã|số) thẻ", name):
             return "member_id"
     if role == "combobox":
-        if re.search(r"tem|mã ấn bản|lưu chiểu|mã gáy", name):
+        # Danh sách mã đồng nhất nhận diện loại trường, không quyết định mã nào được phép dùng.
+        codes = [o.strip() for o in item.get("options") or [] if o.strip() and not re.match(r"^[—–-]|^Chọn ", o, re.I)]
+        if re.search(r"tem|mã ấn bản|lưu chiểu|mã gáy", name) or (
+                len(codes) >= 2 and all(re.fullmatch(r"LC-\d{2}", opt) for opt in codes)):
             return "artifact_stamp"
-        if re.search(r"nguồn (?:ví|tiền|thanh toán)|chọn ví|ví (?:thanh toán|sử dụng)", name):
+        if re.search(r"nguồn (?:ví|tiền|thanh toán)|chọn ví|ví (?:thanh toán|sử dụng|trích tiền)", name):
             return "wallet_source"
         if re.search(r"bao gói|đóng gói|bao bì|vật liệu (?:bọc|gói)|phương thức bảo quản", name):
             return "package"
         if re.search(r"ngăn|khoang|tủ (?:khí áp|lưu trữ)|vị trí lưu", name):
             return "cabinet"
-    if role == "checkbox" and re.search(r"cam kết|hoàn trả|trả (?:sách|đúng hạn)", name):
+    if role == "checkbox" and re.search(r"cam kết|hoàn trả|trả (?:sách|đúng hạn|lại tài liệu)", name):
         return "return_pledge"
     if role == "button" and not close_title(item):
+        if is_payment_retry(name) or re.fullmatch(r"(?:nộp|chuyển|gửi) khoản (?:đặt )?cọc|đặt tiền cọc", name):
+            return "pay"
         if re.search(r"^(?:nộp|gửi|chuyển|thanh toán) (?:tiền )?ký quỹ$|thanh toán (?:tiền )?cọc|thử thanh toán lại|(?:nộp|chuyển|gửi|xác nhận) (?:tiền )?(?:đặt )?cọc|^đặt cọc$", name):
             return "pay"
         if "otp" in name and "biên lai" not in name and re.search(r"xác nhận|gửi mã", name):

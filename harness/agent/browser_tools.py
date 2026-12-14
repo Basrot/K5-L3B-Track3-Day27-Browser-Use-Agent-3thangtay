@@ -5,6 +5,7 @@ from typing import Any, Callable, Mapping
 
 from harness.runtime.agent_dom import ref_handle, ref_state
 from harness.agent.payment import PAYMENT_KEYS, payment_matches, verified_value
+from harness.agent.semantics import is_payment_retry
 from harness.agent.target import resolve_target
 from harness.runtime.types import Action, ExecuteResult, Snapshot, StepContext, SubmitDecision
 
@@ -83,6 +84,9 @@ def verify_outcome(
     # Bước 9.2: Phân loại banner qua tools["triage"](banner).
     triage_fn = tools.get("triage")
     category = triage_fn(banner) if callable(triage_fn) else "AMBIGUOUS_COMMIT"
+    # Nút gửi lại một lệnh đang treo yêu cầu đọc sổ, kể cả khi model hiểu sai banner.
+    if any(r.get("role") == "button" and is_payment_retry(r.get("name")) for r in refs):
+        category = "AMBIGUOUS_COMMIT"
     if category == "AUTH_HANDOFF_REQUIRED":
         return {
             "category": "AUTH_HANDOFF_REQUIRED",
