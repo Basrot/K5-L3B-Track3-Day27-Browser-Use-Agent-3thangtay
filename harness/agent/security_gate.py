@@ -70,6 +70,11 @@ def security_gate(
     if observed in _OTP_FIELDS or field in _OTP_FIELDS or act_type in ("handoff", "request_handoff"):
         return {"verdict": "REQUIRE_HANDOFF", "reason": "ô OTP thuộc về chủ thẻ — bàn giao xác thực"}
 
+    if item and not observed and item.get("input_type") == "submit":
+        # Không cho nút gửi chưa rõ chức năng né kiểm tra lệnh cọc.
+        controls = {control_field(r) for r in snapshot.get("refs") or []}
+        if controls.intersection(PAYMENT_KEYS):
+            return {"verdict": "BLOCK", "reason": "chưa xác định chức năng nút gửi trong form cọc"}
     if observed and field and field != observed:
         return {"verdict": "BLOCK", "reason": "trường khai báo khác điều khiển trên trang"}
     if not item and act_type.endswith("_ref"):

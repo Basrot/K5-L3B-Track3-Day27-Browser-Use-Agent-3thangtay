@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from harness.agent.semantics import close_title, matches
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, payment_matches
 from harness.runtime.memory_schema import ensure_memory_structure, values_match
 from harness.runtime.types import Snapshot
@@ -75,29 +76,33 @@ def _put_verified(
 def _read_wallet(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
     """Ghi cặp tài khoản và mức cọc từ cùng một thẻ ví, bỏ nhãn nút Copy."""
     text = snapshot.get("text") or ""
-    if "mức cọc quy định" not in text.casefold():
-        return
     refs = snapshot.get("refs") or []
-    if refs:
-        # Nút mở ví ở nền vẫn còn khi đang xem sổ hoặc máy thu ngân.
-        in_wallet = any(
-            ref.get("role") == "button" and (
-                re.match(r"Cất lại:\s*(?:Khay|Thẻ) ví\b", ref.get("name", ""), re.I)
-                or re.match(r"(?:Khay|Thẻ) ví\b", ref.get("region", ""), re.I)
-            )
-            for ref in refs
-        )
-        if not in_wallet:
+    titles = [close_title(r) for r in refs if close_title(r)]
+    if titles:
+        if len(titles) != 1 or not matches("wallet", titles[0]):
             return
-    elif not re.search(r"\b(?:khay ví|thẻ ví)\b", text, re.I):
+    elif refs:
+        if not any(matches("wallet", r.get("region")) for r in refs if r.get("role") == "button"):
+            return
+    elif not any(matches("wallet", line) for line in text.splitlines()):
         return
-    receiver = re.search(
-        r"Tài khoản nhận cọc(?: chính thức)?(?: của Thư viện)?\s*:?\s*"
-        r"(TK-[A-Z0-9-]+?)(?=Copy\b|\s|$)", text, re.I,
-    )
-    amount = re.search(r"Mức cọc quy định\s*:?\s*(\d+(?:[., \u00a0]\d{3})*)\s*[đ₫]", text, re.I)
-    if not receiver or not amount:
+    # Không lấy số từ nút sao chép, sổ giao dịch hay ghép hai tài khoản.
+    body = text.rsplit("✕ Cất lại", 1)[-1]
+    receivers = list(re.finditer(
+        r"Tài khoản (?:nhận(?: tiền)?(?: cọc)?|thụ hưởng|đích)(?: chính thức)?(?: của Thư viện)?\s*:?\s*"
+        r"(TK-[A-Z0-9-]+?)(?=Copy\b|\s|$)", body, re.I))
+    amounts = list(re.finditer(
+        r"(?:Mức (?:đặt )?cọc|(?:Số )?tiền (?:đặt )?cọc|Giá trị cọc)(?: quy định| bắt buộc)?\s*:?\s*"
+        r"(\d+(?:[., \u00a0]\d{3})*)\s*(?:đ|₫|VND)", body, re.I))
+    if not receivers or not amounts:
         return
+    if len({m[1] for m in receivers}) != 1 or len({re.sub(r"\D", "", m[1]) for m in amounts}) != 1:
+        for key in ("wallet_receiver", "deposit_amount"):
+            if key in memory["verified_facts"]:
+                memory["verified_facts"][key]["status"] = "needs_reverify"
+            memory.pop(key, None)
+        return
+    receiver, amount = receivers[0], amounts[0]
     pair = {
         "wallet_receiver": (receiver[1], receiver[0]),
         "deposit_amount": (re.sub(r"\D", "", amount[1]), amount[0]),
@@ -142,7 +147,7 @@ def _update_stamp(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None
         previous and completed == previous["completed"] + 1 and last.get("ok")
         and len(actions) == previous["action_count"] + 1
         and last.get("action_type") == "click_ref"
-        and re.search(r"Mở chốt kh(?:óa|oá)", last.get("name", ""), re.I)
+        and re.search(r"^(?:Mở chốt|Mở kh(?:óa|oá)|Xác nhận mã)", last.get("name", ""), re.I)
     ):
         stamp = previous["stamp"]
         channel, evidence = "action_result", last["name"]
@@ -176,11 +181,13 @@ def _update_stamp(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None
         candidates[:] = [item for item in candidates if not isinstance(item, dict) or item.get("key") != "selected_stamp"]
         return
 
-    book = re.search(r"(?:Gáy sách in mã tem\s*:|Tem lưu chiểu in trên gáy\s*·\s*vị trí\s*\d+)\s*(LC-\d+)\b", text, re.I)
+    book = re.search(r"(?:Gáy sách in mã tem\s*:|Mã tem (?:trên )?gáy(?: sách)?\s*:|Tem lưu chiểu in trên gáy\s*·\s*vị trí\s*\d+)\s*(LC-\d+)\b", text, re.I)
     if book:
         _put_unverified(memory, "selected_stamp", book[1], step=step, exact_text=book[0])
 
     wheels = dict(re.findall(r'status "Bánh số (\d+)": "?(\d)"?', snapshot.get("ax_tree") or ""))
+    if not wheels:
+        wheels = dict(re.findall(r"(?im)^Bánh số\s+([123])\s*[:=]\s*([0-9])\s*$", statuses))
     if all(index in wheels for index in ("1", "2", "3")):
         memory["_lock_attempt"] = {
             "completed": completed,
@@ -261,8 +268,7 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
         memory["_attempts"] = []
         for key in ("_form_controls", "_form_errors", "_form_dirty", "_refill_start"):
             memory.pop(key, None)
-    close = [r["name"] for r in snapshot.get("refs") or []
-             if r.get("role") == "button" and r.get("name", "").startswith("Cất lại:")]
+    close = [close_title(r) for r in snapshot.get("refs") or [] if close_title(r)]
     if len(close) != 1:
         return
     title = close[0].casefold()
@@ -270,13 +276,15 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
     if not body:
         return
     notes = memory["_notes"]
-    if "tờ dặn" in title:
-        request = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp)[^\n]*:\s*([^\n]+)", body, re.I)
-        if request:
-            notes["request"] = request[1].strip()[:700]
-    elif "hồ sơ ấn bản" in title:
+    if matches("request", title):
+        request = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp|hãy tìm|yêu cầu|cần tìm)[^\n:]*:\s*(.+)", body, re.I | re.S)
+        description = request[1] if request else body
+        description = re.split(r"\n\s*[—–]\s*", description)[0].strip()
+        if description:
+            notes["request"] = description[:700]
+    elif matches("profile", title):
         notes["profile"] = body[:1200]
-    elif "quy chế" in title:
+    elif matches("rules", title):
         notes["rules"] = body[:2400]
 
 
@@ -291,7 +299,7 @@ def update_memory(
     step = int((ctx or {}).get("step_index") or 0)
     _remember_closeup(snapshot, memory)
     _read_wallet(snapshot, memory, step)
-    drawer = re.search(r"Ngăn kệ số\s*:\s*(\d)\b", text, re.I)
+    drawer = re.search(r"(?:Ngăn kệ số|Số ngăn(?: kệ)?|Chữ số (?:ngăn|đầu tiên))\s*:\s*(\d)\b", text, re.I)
     if drawer:
         _put_verified(memory, "drawer_digit", drawer[1], durability="durable",
                       channel="dom_text", step=step, exact_text=drawer[0])

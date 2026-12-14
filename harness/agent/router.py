@@ -1,37 +1,25 @@
 """Chọn model và hướng dẫn theo ngữ cảnh quan sát được."""
 from __future__ import annotations
 
+import re
+
+from harness.agent.semantics import room_for
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 
-ROOM_MARKERS = {
-    "thu_ngan": ("máy thu ngân", "khay ví", "thẻ ví", "sổ giao dịch", "thanh toán cọc"),
-    "khi_ap": ("trạm điều khiển tủ", "hồ sơ ấn bản", "quy chế bảo quản"),
-    "muc_luc": ("hộp khoá đồng", "hộp khóa đồng", "ngăn thẻ", "tờ dặn", "giá trưng bày"),
-    "tien_sanh": ("trạm kiểm thẻ", "mật khẩu thành viên"),
-}
-
-
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     refs = [ref for ref in snapshot.get("refs", []) if ref.get("opacity", 1.0) >= 0.05]
-    labels = " ".join(f"{ref.get('name', '')} {ref.get('region', '')}" for ref in refs).casefold()
-    images = [ref for ref in refs if ref.get("role") == "img"]
-    shelf_images = [
-        ref for ref in images
-        if "giá trưng bày" in ref.get("region", "").casefold()
-        or "vị trí" in ref.get("name", "").casefold()
-    ]
-    use_vision = len(shelf_images) >= 3
-    context = next(
-        (room for room, markers in ROOM_MARKERS.items() if any(marker in labels for marker in markers)),
-        None,
-    )
-    if use_vision:
+    images = [r for r in refs if r.get("role") == "img"]
+    # Runtime chỉ gom ảnh có nhãn kết thúc bằng "vị trí N". Các kệ khác
+    # cần ảnh chụp của công cụ chat, không gửi danh sách ảnh rỗng.
+    slots = [re.search(r"vị trí (\d)$", r.get("name", ""), re.I) for r in images]
+    numbers = [int(m[1]) for m in slots if m]
+    shelf = len(images) >= 3
+    use_vision = shelf and sorted(numbers) == list(range(1, len(images) + 1))
+    context = room_for(refs)
+    if shelf and context not in ("thu_ngan", "tien_sanh", "khi_ap"):
         context = "muc_luc"
-    if any(ref.get("autocomplete") == "one-time-code" for ref in refs):
-        context = "thu_ngan"
-
     model = cheapest_chat_model()
     effort = "none"
     reason = "Chỉ gọi chat khi chưa đủ bằng chứng để chọn thao tác."
@@ -46,8 +34,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         "reasoning_effort": effort,
         "max_output_tokens": 192 if effort == "none" else 512,
         "temperature": 0.0,
-        "send_image": use_vision,
-        "use_visual_decision": use_vision,
+        "send_image": shelf and context == "muc_luc",
+        "use_visual_decision": use_vision and context == "muc_luc",
         "context_id": context,
         "reason": reason,
     }

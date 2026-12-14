@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping
 
 from harness.agent.planning import plan
+from harness.agent.semantics import field_of
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -45,10 +46,12 @@ def run_agent_step(
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any]:
     repeats = _attempts(snapshot, ctx)
-    if repeats >= 3:
-        return {"type": "done", "reason": "Trạng thái lặp lại sau khi thử phục hồi"}
+    if repeats >= 5:
+        return {"type": "done", "reason": "Không tiến triển sau khi quan sát lại và thử phục hồi"}
     if not snapshot.get("refs"):
         return {"type": "wait", "reason": "Cần quan sát lại khi trang có tham chiếu."}
+    if ctx.get("last_submit_decision") == "ABORT_ERROR":
+        return {"type": "done", "reason": "Dừng theo kết quả đối soát"}
     if repeats < 2:
         planned = plan(snapshot, route, ctx, llm_tools)
         if planned:
@@ -71,6 +74,10 @@ def run_agent_step(
         action = response.get("parsed") if isinstance(response, Mapping) else None
         action_type = action.get("type") if isinstance(action, Mapping) else None
         if isinstance(action_type, str) and action_type in ACTION_TYPES:
+            if action_type == "done":
+                # Runtime tự phát hiện khi qua phòng. Không kết thúc từ một dự đoán đơn lẻ.
+                user_text += "\nPhòng chưa hoàn thành. Chọn thao tác tiếp theo có bằng chứng hoặc wait nếu chưa rõ."
+                continue
             # Không cho đầu ra chat ghi đè field, tên hoặc vùng của ref đã quan sát.
             result = dict(action)
             result.pop("field", None)
@@ -79,6 +86,9 @@ def run_agent_step(
                 if not item:
                     user_text += "\nChọn ref có trong snapshot hiện tại."
                     continue
+                field = field_of(item)
+                if field:
+                    result["field"] = field
                 for key in ("name", "role", "region"):
                     result[key] = item.get(key, "")
             return result

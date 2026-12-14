@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 
+from harness.agent.semantics import close_title, field_of, fold, matches
 from harness.agent.payment import PAYMENT_KEYS, control_field, payment_matches, verified_value
 
 
@@ -13,39 +14,58 @@ def one(refs, pattern, role="button", region=""):
     return matches[0] if len(matches) == 1 else None
 
 
-def action(item, kind="click_ref", value=None):
+def action(item, kind="click_ref", value=None, *, inferred=""):
     if not item:
         return None
     result = {"type": kind, "ref": item["ref"], "region": item.get("region", "")}
+    field = field_of(item) or inferred
+    if field:
+        result["field"] = field
     if value is not None:
         result["value"] = value
     return result
 
 
+def unique(items):
+    return items[0] if len(items) == 1 else None
+
+
+def prop(refs, kind):
+    return unique([r for r in refs if r.get("role") == "button" and not close_title(r)
+                   and not re.search(r"cửa|đang khóa", fold(r.get("name"))) and matches(kind, r.get("name"))])
+
+
 def login(refs, ctx):
-    fields = [
-        (one(refs, r"mã thẻ|số thẻ|bạn đọc", "textbox"), "member_id", "member_id"),
-        (one(refs, r"mật khẩu", "textbox"), "password", "password_placeholder"),
-        (one(refs, r"phiếu", "textbox"), "booking", "booking_code"),
-    ]
-    submit = one(refs, r"^Xác thực|^Kiểm tra thẻ|^Đăng nhập")
-    if not submit or not ctx.get("trusted") or not all(item for item, _, _ in fields):
+    boxes = [r for r in refs if r.get("role") == "textbox"]
+    if not boxes:
+        return action(prop(refs, "login"))
+    trusted = ctx.get("trusted") or {}
+    fields = {f: unique([r for r in boxes if field_of(r) == f])
+              for f in ("member_id", "password", "booking")}
+    if len(boxes) != 3 or not fields["password"]:
         return None
-    password = fields[1][0]
-    if password.get("input_type") != "password":
+    # Chỉ suy ra phần còn lại khi đã nhận ra chắc chắn hai ô cùng biểu mẫu.
+    unknown = [r for r in boxes if not field_of(r) and r.get("region") == fields["password"].get("region")
+               and not r.get("autocomplete") and r.get("input_type", "") in ("", "text", "search")]
+    if len(unknown) == 1 and fields["member_id"] and not fields["booking"]:
+        fields["booking"] = unknown[0]
+    if not all(fields.values()) or len({r.get("region") for r in boxes}) > 1:
         return None
-    log = (ctx.get("memory") or {}).get("tried_actions_log", [])
-    for item, field, key in fields:
-        value = ctx["trusted"].get(key)
-        if not value:
-            return None
-        if field == "password":
-            if any(e.get("ok") and e.get("fingerprint") == item.get("fingerprint")
-                   and e.get("action_type") == "fill_ref" for e in log[-3:]):
-                continue
-        elif (ctx.get("form_values") or {}).get(field) == value:
-            continue
-        return action(item, "fill_ref", value)
+    password = fields["password"]
+    submit = unique([r for r in refs if r.get("role") == "button" and r.get("input_type") == "submit"
+                     and r.get("region") == password.get("region")])
+    if not submit:
+        submit = one(refs, r"^(?:Xác thực|Kiểm tra|Đăng nhập|Tiếp tục|Vào kho|Xác nhận|Gửi)")
+    if not submit or not all(trusted.get(k) for k in ("member_id", "booking_code", "password_placeholder")):
+        return None
+    mem = ctx.get("memory") or {}
+    log = mem.get("tried_actions_log", [])[mem.get("_refill_start", 0):]
+    filled = {entry.get("fingerprint") for entry in log if entry.get("ok") and entry.get("action_type") == "fill_ref"}
+    for field, key in (("member_id", "member_id"), ("password", "password_placeholder"), ("booking", "booking_code")):
+        item = fields[field]
+        if item.get("fingerprint") not in filled or (field != "password"
+                and (ctx.get("form_values") or {}).get(field) != trusted[key]):
+            return action(item, "fill_ref", trusted[key], inferred=field)
     return action(submit)
 
 
@@ -56,8 +76,8 @@ def catalog(refs, ctx, route, close):
     stamp = next((x.get("value", "") for x in mem.get("unverified_hypotheses", [])
                   if x.get("key") == "selected_stamp" and x.get("status") == "unverified"), "")
     if close:
-        pull = one(refs, r"^Kéo ngăn")
-        unlock = one(refs, r"^Mở chốt")
+        pull = one(refs, r"^(Kéo|Mở|Rút) (ngăn|hộc|thẻ)")
+        unlock = one(refs, r"^(Mở chốt|Mở kh[oó][aá]|Xác nhận mã)")
         if pull and not digit:
             return action(pull)
         if unlock:
@@ -71,13 +91,13 @@ def catalog(refs, ctx, route, close):
             return {"type": "set_lock_wheels", "code": digit + stamp[3:]}
         return action(close)
     if not request:
-        return action(one(refs, r"^Tờ dặn"))
+        return action(prop(refs, "request"))
     if not digit:
-        return action(one(refs, r"^Ngăn thẻ"))
+        return action(prop(refs, "drawer"))
     if stamp:
-        return action(one(refs, r"^Hộp kh[óo][aá] đồng"))
+        return action(prop(refs, "lock"))
     if not route.get("use_visual_decision"):
-        return action(one(refs, r"^Đèn bàn"))
+        return None if route.get("send_image") else action(prop(refs, "lamp"))
     # Đọc kết quả do runtime cung cấp, tuyệt đối không chọn vị trí từ văn bản trang.
     block = ctx.get("compressed_prompt", "").partition("\n<route_and_tools>\n")[2].partition("\n</route_and_tools>")[0]
     try:
@@ -87,7 +107,7 @@ def catalog(refs, ctx, route, close):
     if tools.get("visual_triage_shelf_available"):
         return {"type": "visual_triage_shelf", "query": request}
     slot = re.match(r"SLOT_(\d+)\b", tools.get("vision_shelf_result", ""))
-    return action(one(refs, rf"vị trí {slot[1]}$")) if slot else None
+    return action(one(refs, rf"(?:vị trí|ô|cuốn|số)\s*#?{slot[1]}$")) if slot else None
 
 
 def options(item):
@@ -125,25 +145,35 @@ def classify(notes, item, values, tools):
 def chamber(refs, ctx, tools, close):
     notes = (ctx.get("memory") or {}).get("_notes", {})
     values = ctx.get("form_values") or {}
-    package = one(refs, "bao gói", "combobox")
+    menus = [r for r in refs if r.get("role") == "combobox"]
+    package = unique([r for r in menus if field_of(r) == "package"])
+    if menus and not package and notes.get("rules") and notes.get("profile"):
+        # Sau khi chọn, nhãn đã chọn phải còn trong chính menu cũ.
+        package = unique([r for r in menus if not field_of(r)
+                          and (not values.get("package") or values["package"] in options(r))])
     if not package:
         if close:
             return action(close)
         if not notes.get("profile"):
-            return action(one(refs, "^Hồ sơ ấn bản"))
+            return action(prop(refs, "profile") or prop(refs, "rules"))
         if not notes.get("rules"):
-            return action(one(refs, "quy chế"))
-        return action(one(refs, "^Trạm điều khiển"))
+            return action(prop(refs, "rules"))
+        return action(prop(refs, "terminal"))
     if not notes.get("rules") or not notes.get("profile"):
         return None
-    cabinet = one(refs, "ngăn tủ", "combobox")
+    cabinet = unique([r for r in menus if field_of(r) == "cabinet"])
+    if not cabinet and values.get("package"):
+        cabinet = unique([r for r in menus if r != package and not field_of(r)])
     if values.get("package") and not cabinet:
         return {"type": "wait", "reason": "Đợi danh sách ngăn tủ mới"}
     if values.get("package") and values.get("cabinet") and cabinet and values["cabinet"] in options(cabinet):
-        return action(one(refs, "^Xác nhận$", region="kích hoạt|mở kh[oó][aá]"))
+        return action(unique([r for r in refs if r.get("role") == "button" and not close_title(r)
+                              and re.search(r"kích hoạt|mở khóa|xác nhận|chấp nhận", fold(r.get("region")))
+                              and not re.search(r"hủy|huỷ|xóa|đặt lại|không", fold(r.get("region")) + " " + fold(r.get("name")))]))
     item = cabinet if values.get("package") else package
     label = classify(notes, item, values, tools)
-    return action(item, "select_ref", label) if label else None
+    field = "cabinet" if item is cabinet else "package"
+    return action(item, "select_ref", label, inferred=field) if label else None
 
 
 def cashier(refs, ctx, close):
@@ -169,7 +199,7 @@ def cashier(refs, ctx, close):
     if "pay" not in controls:
         if close:
             return action(close)
-        return action(one(refs, "^Máy thu ngân" if payment_matches(memory, expected) else "^Khay ví|^Thẻ ví"))
+        return action(prop(refs, "cashier" if payment_matches(memory, expected) else "wallet"))
     if not payment_matches(memory, expected) or not all(k in controls for k in expected):
         return None
     start = memory.get("_refill_start")
@@ -201,9 +231,9 @@ def plan(snapshot, route, ctx, tools):
             return action(item, "request_handoff")
     dialogs = [r for r in refs if r.get("in_dialog")]
     if dialogs:
-        return action(one(dialogs, "^Đóng"))
+        return action(one(dialogs, "^(Đóng|Đã hiểu|Bỏ qua|Tiếp tục)"))
     room = route.get("context_id")
-    close = one(refs, "^Cất lại:")
+    close = unique([r for r in refs if close_title(r)])
     if room == "tien_sanh":
         return login(refs, ctx)
     if room == "thu_ngan":

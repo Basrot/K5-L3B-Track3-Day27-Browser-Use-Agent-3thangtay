@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from harness.agent.semantics import field_of
+
 PAYMENT_KEYS = {
     "artifact_stamp": "selected_stamp",
     "receiver": "wallet_receiver",
@@ -13,28 +15,7 @@ PAYMENT_KEYS = {
 
 def control_field(item: Mapping[str, Any]) -> str:
     """Xác định trường từ chính phần tử mà Gate sẽ cho phép thao tác."""
-    name = str(item.get("name") or "").casefold()
-    role = item.get("role")
-    if item.get("autocomplete") == "one-time-code":
-        return "otp_code"
-    if role == "button":
-        if "thanh toán cọc" in name or "thử thanh toán lại" in name:
-            return "pay"
-        if "otp" in name and "biên lai" not in name:
-            return "otp_submit"
-    if role == "combobox":
-        if "mã tem" in name:
-            return "artifact_stamp"
-        if "nguồn ví" in name:
-            return "wallet_source"
-    if role in ("textbox", "spinbutton"):
-        if "tài khoản nhận" in name:
-            return "receiver"
-        if "số tiền" in name:
-            return "amount"
-    if role == "checkbox" and "cam kết" in name:
-        return "return_pledge"
-    return ""
+    return field_of(item)
 
 
 def verified_value(memory: Mapping[str, Any], key: str) -> str:
