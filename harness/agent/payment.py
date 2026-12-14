@@ -11,14 +11,44 @@ PAYMENT_KEYS = {
 }
 
 
-def matches_field(memory: Mapping[str, Any], field: str, value: Any) -> bool:
+def control_field(item: Mapping[str, Any]) -> str:
+    """Xác định trường từ chính phần tử mà Gate sẽ cho phép thao tác."""
+    name = str(item.get("name") or "").casefold()
+    role = item.get("role")
+    if item.get("autocomplete") == "one-time-code":
+        return "otp_code"
+    if role == "button":
+        if "thanh toán cọc" in name or "thử thanh toán lại" in name:
+            return "pay"
+        if "otp" in name and "biên lai" not in name:
+            return "otp_submit"
+    if role == "combobox":
+        if "mã tem" in name:
+            return "artifact_stamp"
+        if "nguồn ví" in name:
+            return "wallet_source"
+    if role in ("textbox", "spinbutton"):
+        if "tài khoản nhận" in name:
+            return "receiver"
+        if "số tiền" in name:
+            return "amount"
+    if role == "checkbox" and "cam kết" in name:
+        return "return_pledge"
+    return ""
+
+
+def verified_value(memory: Mapping[str, Any], key: str) -> str:
     facts = memory.get("verified_facts")
-    if not isinstance(facts, Mapping) or field not in PAYMENT_KEYS:
-        return False
-    fact = facts.get(PAYMENT_KEYS[field])
+    fact = facts.get(key) if isinstance(facts, Mapping) else None
     if not isinstance(fact, Mapping) or fact.get("status") not in {"verified_active", "verified"}:
+        return ""
+    return str(fact.get("value") or "").strip()
+
+
+def matches_field(memory: Mapping[str, Any], field: str, value: Any) -> bool:
+    if field not in PAYMENT_KEYS:
         return False
-    expected = str(fact.get("value") or "").strip()
+    expected = verified_value(memory, PAYMENT_KEYS[field])
     actual = str(value or "").strip()
     if field == "amount":
         # Chỉ bỏ dấu phân nhóm hàng nghìn, không biến số âm hoặc số thập phân thành tiền cọc.

@@ -13,6 +13,23 @@ def compress_context(
     ctx: StepContext,
     default_prompt: str,
 ) -> str:
+    # Chỉ rút gọn bản gửi model. Giữ nguyên nhật ký do runtime kiểm toán.
+    before, marker, tail = default_prompt.partition("\n<progress_log>\n")
+    progress, closing, after = tail.partition("\n</progress_log>")
+    if marker and closing:
+        try:
+            data = json.loads(progress)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("tried_actions_log"), list):
+            log = data.pop("tried_actions_log")
+            data["action_count"] = len(log)
+            data["recent"] = [
+                {key: entry.get(key) for key in ("action_type", "name", "region", "ok", "error_code")}
+                for entry in log[-2:] if isinstance(entry, dict)
+            ]
+            default_prompt = before + marker + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + closing + after
+
     before, marker, tail = default_prompt.rpartition("\ninteractive_refs:\n")
     refs_text, closing, after = tail.partition("\n</current_snapshot>")
     if marker and closing:
@@ -29,5 +46,5 @@ def compress_context(
     before, marker, tail = default_prompt.partition(label)
     history, closing, after = tail.partition("\n</room_context>")
     if marker and closing:
-        default_prompt = before + marker + "\n".join(history.splitlines()[-4:]) + closing + after
-    return default_prompt
+        default_prompt = before + marker + "\n".join(history.splitlines()[-2:]) + closing + after
+    return default_prompt[:60000]

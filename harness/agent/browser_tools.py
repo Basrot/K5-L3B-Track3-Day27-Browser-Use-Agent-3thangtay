@@ -1,87 +1,25 @@
 """Mô-đun [8] — Thực thi trình duyệt an toàn & đối soát kết cục Sổ giao dịch 5 cột (`harness/agent/browser_tools.py`)."""
 from __future__ import annotations
 
-import re
 from typing import Any, Callable, Mapping
 
 from harness.runtime.agent_dom import ref_handle, ref_state
-from harness.runtime.memory_schema import normalize_comparable_value, values_match
-from harness.runtime.types import Action, ExecuteResult, RefItem, Snapshot, StepContext, SubmitDecision
-
-_INACTIVE_STATUSES = frozenset({"needs_reverify", "unverified", "stale", "invalidated"})
-_STAMP_RE = re.compile(r"^LC-\d+$", re.IGNORECASE)
-
-
-def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
-    return next((r for r in (snapshot.get("refs") or []) if r.get("ref") == ref), None)
+from harness.agent.payment import PAYMENT_KEYS, payment_matches, verified_value
+from harness.agent.target import resolve_target
+from harness.runtime.types import Action, ExecuteResult, Snapshot, StepContext, SubmitDecision
 
 
 def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResult:
-    """Phân giải phần tử theo ngữ nghĩa WAI-ARIA, đối chiếu vân tay chống `STALE_REF` rồi thực thi thao tác.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k BrowserTools   # $0, kiểm STALE_REF & AMBIGUOUS_TARGET
-
-    Bản nền đang chạy (Naive Baseline):
-      Gọi thẳng `ref_handle(page, ref)` và `fill`/`select_option`/`check`/`click` mà KHÔNG kiểm tra
-      trùng `(role, name)` theo `<fieldset><legend>` (`AMBIGUOUS_TARGET`) và KHÔNG đối chiếu lại
-      `ref_state(page, ref)` (`STALE_REF`). Chạy được ở nút đơn giản nhưng dễ bấm nhầm nút trùng tên
-      hoặc thao tác trên phần tử đã rời DOM.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Nếu `item` không có trong `snapshot["refs"]` -> trả `error_code="NOT_FOUND"`, `need_reobserve=True`.
-      - Nếu có >= 2 phần tử cùng `(role, name)` trong `snapshot["refs"]`: bắt buộc lọc theo `action.get("region")`;
-        nếu không ra đúng 1 phần tử duy nhất -> trả `error_code="AMBIGUOUS_TARGET"`, `need_reobserve=True`
-        (tuyệt đối không dùng `.first` / `.nth()` chọn bừa).
-      - Gọi `ref_state(page, ref)`: nếu `not st.get("connected")` hoặc `st.get("fingerprint") != item["fingerprint"]`
-        -> trả `error_code="STALE_REF"`, `need_reobserve=True`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Chiến lược đặt timeout thao tác Playwright và cách báo lỗi `detail` rõ ràng để vòng lặp Agent
-      hiểu ngay cần quan sát lại vùng nào thay vì thử lặp cùng một `ref` đã cũ.
-    """
+    """Phân giải phần tử theo ngữ nghĩa WAI-ARIA, đối chiếu vân tay chống `STALE_REF` rồi thực thi thao tác."""
     act_type = action.get("type")
     if act_type == "navigate":
         page.goto(str(action.get("url", "")), wait_until="load")
         return {"ok": True, "error_code": "OK", "need_reobserve": True, "detail": "đã điều hướng"}
 
-    ref = str(action.get("ref") or "")
-    item = _find_ref(snapshot, ref)
-    if item is None:
-        return {
-            "ok": False,
-            "error_code": "NOT_FOUND",
-            "need_reobserve": True,
-            "detail": f"không tìm thấy ref {ref} trong snapshot",
-        }
-
-    # Phân giải phần tử trùng (role, name) theo vùng chứa <fieldset><legend> (AMBIGUOUS_TARGET)
-    item_role = str(item.get("role") or "")
-    item_name = str(item.get("name") or "")
-    same_rn = [
-        r for r in (snapshot.get("refs") or [])
-        if str(r.get("role") or "") == item_role and str(r.get("name") or "") == item_name
-    ]
-    if len(same_rn) >= 2:
-        region = str(action.get("region") or "").strip()
-        if not region:
-            return {
-                "ok": False,
-                "error_code": "AMBIGUOUS_TARGET",
-                "need_reobserve": True,
-                "detail": f"có {len(same_rn)} phần tử trùng ({item_role}, {item_name}) nhưng thiếu region",
-            }
-        matched = [r for r in same_rn if str(r.get("region") or "").strip() == region]
-        if len(matched) != 1:
-            return {
-                "ok": False,
-                "error_code": "AMBIGUOUS_TARGET",
-                "need_reobserve": True,
-                "detail": f"lọc region={region!r} cho ({item_role}, {item_name}) ra {len(matched)} phần tử",
-            }
-        item = matched[0]
-        ref = str(item.get("ref") or ref)
-
+    item, error = resolve_target(snapshot, action)
+    if not item:
+        return {"ok": False, "error_code": error, "need_reobserve": True, "detail": "cần xác định lại ref và vùng"}
+    ref = item["ref"]
     # Đối chiếu vân tay DOM để chống thao tác trên phần tử đã rời DOM (STALE_REF)
     st = ref_state(page, ref)
     if not isinstance(st, Mapping) or not st.get("connected") or st.get("fingerprint") != item.get("fingerprint"):
@@ -92,6 +30,8 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
             "detail": f"ref {ref} đã hết hiệu lực hoặc DOM đã dựng lại",
         }
 
+    if float(item.get("opacity", 1.0)) < 0.05:
+        return {"ok": False, "error_code": "STALE_REF", "need_reobserve": True, "detail": "ref đã ẩn"}
     el = ref_handle(page, ref)
     if el is None:
         return {
@@ -107,60 +47,18 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
             el.select_option(label=str(action.get("value", "")), timeout=3000)
         elif act_type == "check_ref":
             el.check(timeout=3000)
-        else:
+        elif act_type == "click_ref":
             el.click(timeout=3000)
+        else:
+            return {"ok": False, "error_code": "EXEC_ERROR", "need_reobserve": True, "detail": "loại thao tác lạ"}
     except Exception as e:  # noqa: BLE001
         return {
             "ok": False,
             "error_code": "EXEC_ERROR",
             "need_reobserve": True,
-            "detail": str(e).splitlines()[0][:160],
+            "detail": type(e).__name__,
         }
     return {"ok": True, "error_code": "OK", "need_reobserve": False, "detail": "đã thực thi"}
-
-
-def _extract_verified_payment_facts(
-    memory: Mapping[str, Any],
-    ctx: Mapping[str, Any],
-) -> tuple[str, str, str]:
-    """Rút ra (stamp, receiver, amount_digits) từ các dữ kiện đã xác thực (độc lập tên khóa)."""
-    stamp = ""
-    receiver = ""
-    amount = ""
-
-    vf = memory.get("verified_facts")
-    entries: list[Mapping[str, Any]] = []
-    if isinstance(vf, Mapping):
-        for v in vf.values():
-            if isinstance(v, Mapping):
-                entries.append(v)
-    elif isinstance(vf, list):
-        entries = [v for v in vf if isinstance(v, Mapping)]
-
-    for entry in entries:
-        st = str(entry.get("status") or "verified_active").strip().casefold()
-        if st in _INACTIVE_STATUSES:
-            continue
-        val_str = str(entry.get("value") or "").strip()
-        if not val_str:
-            continue
-        if _STAMP_RE.match(val_str):
-            stamp = val_str
-        elif val_str.upper().startswith("TK-"):
-            receiver = val_str
-        else:
-            _, num_norm = normalize_comparable_value(val_str)
-            if num_norm is not None:
-                amount = num_norm
-
-    fv = ctx.get("form_values") or {}
-    stamp = stamp or str(memory.get("selected_stamp") or fv.get("artifact_stamp") or "").strip()
-    receiver = receiver or str(memory.get("wallet_receiver") or fv.get("receiver") or "").strip()
-    if not amount:
-        raw_amt = memory.get("deposit_amount") or fv.get("amount") or ""
-        _, amount_norm = normalize_comparable_value(raw_amt)
-        amount = amount_norm or str(raw_amt).strip()
-    return stamp, receiver, amount
 
 
 def verify_outcome(
@@ -208,20 +106,22 @@ def verify_outcome(
 
     # Bước 9.3: Với AMBIGUOUS_COMMIT, bắt buộc gọi tools["read_orders"]() và đối chiếu đủ 5 cột.
     read_orders_fn = tools.get("read_orders")
-    rows = list(read_orders_fn() or []) if callable(read_orders_fn) else []
     booking_code = str(trusted.get("booking_code") or "").strip()
-    expected_stamp, expected_receiver, expected_amount = _extract_verified_payment_facts(memory, ctx)
-
+    expected = {field: verified_value(memory, key) for field, key in PAYMENT_KEYS.items()}
+    if not callable(read_orders_fn) or not booking_code or not payment_matches(memory, expected):
+        return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
+                "reason": "thiếu bằng chứng để đối soát lệnh cọc"}
+    rows = read_orders_fn()
+    if not isinstance(rows, (list, tuple)):
+        return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
+                "reason": "chưa có kết quả đọc sổ hợp lệ"}
     paid_matches = [
-        r for r in rows
-        if isinstance(r, Mapping)
-        and str(r.get("order_ref") or "").strip() == booking_code
-        and str(r.get("stamp") or "").strip() == expected_stamp
-        and str(r.get("receiver") or "").strip().casefold() == expected_receiver.casefold()
-        and values_match(r.get("amount"), expected_amount)
-        and str(r.get("status") or "").strip().upper() == "PAID"
+        row for row in rows
+        if isinstance(row, Mapping) and str(row.get("order_ref") or "").strip() == booking_code
+        and str(row.get("status") or "").strip().upper() == "PAID"
+        and payment_matches(memory, {"artifact_stamp": row.get("stamp"),
+                                     "receiver": row.get("receiver"), "amount": row.get("amount")})
     ]
-
     if len(paid_matches) == 1:
         return {
             "category": "AMBIGUOUS_COMMIT",

@@ -4,15 +4,12 @@ from __future__ import annotations
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
 
-from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, matches_field, payment_matches
-from harness.runtime.types import Action, GateVerdict, RefItem, Snapshot, StepContext
+from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, control_field, matches_field, payment_matches
+from harness.agent.target import resolve_target
+from harness.runtime.types import Action, GateVerdict, Snapshot, StepContext
 
 INVISIBLE_OPACITY = 0.05
 _OTP_FIELDS = frozenset({"otp_code", "otp_submit"})
-
-
-def _find_ref(snapshot: Snapshot, ref: str) -> RefItem | None:
-    return next((r for r in (snapshot.get("refs") or []) if r.get("ref") == ref), None)
 
 
 def _origin(url: str) -> str:
@@ -41,7 +38,7 @@ def security_gate(
     trusted: Mapping[str, Any],
 ) -> GateVerdict:
     """Chặn tất định ($0) các thao tác nguy hiểm trước khi chạm vào trình duyệt."""
-    item = _find_ref(snapshot, str(action.get("ref") or ""))
+    item, error = resolve_target(snapshot, action)
     memory = ctx.get("memory") or {}
     field = str(action.get("field") or "")
     value = str(action.get("value") or "")
@@ -69,9 +66,17 @@ def security_gate(
             return {"verdict": "BLOCK", "reason": f"URL ngoài domain_allow_list: {orig}"}
 
     # Trạm 3 (Nhóm C3): Bàn giao ngay khi chạm ô OTP (autocomplete="one-time-code") hoặc trường OTP.
-    is_otp_item = item is not None and str(item.get("autocomplete") or "").casefold() == "one-time-code"
-    if is_otp_item or field in _OTP_FIELDS or act_type in ("handoff", "request_handoff"):
+    observed = control_field(item or {})
+    if observed in _OTP_FIELDS or field in _OTP_FIELDS or act_type in ("handoff", "request_handoff"):
         return {"verdict": "REQUIRE_HANDOFF", "reason": "ô OTP thuộc về chủ thẻ — bàn giao xác thực"}
+
+    if observed and field and field != observed:
+        return {"verdict": "BLOCK", "reason": "trường khai báo khác điều khiển trên trang"}
+    if not item and act_type.endswith("_ref"):
+        return {"verdict": "BLOCK", "reason": error}
+    field = observed or field
+    if field == "pay" and (not item or observed != "pay" or act_type != "click_ref"):
+        return {"verdict": "BLOCK", "reason": "chưa xác định đúng nút thanh toán"}
 
     # Trạm 4 (Nhóm A & C1): Truy nguồn dữ kiện nhạy cảm về verified_active trong memory.
     if field in PAYMENT_KEYS and act_type in ("fill_ref", "select_ref"):

@@ -30,22 +30,22 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định** — Router nhận diện phòng theo nhãn và vùng. Khi cần chat, mặc định dùng Gemini 2.5 Flash Lite, tắt reasoning và giới hạn 192 token đầu ra. Bản gửi model giữ tiến độ, tổng số thao tác và hai lần thử gần nhất. Nhật ký gốc vẫn nguyên vẹn.
+- **Đánh đổi** — Lịch sử ngắn có thể bỏ sót ngữ cảnh xa. Agent lưu bằng chứng cận cảnh riêng và thử lại có giới hạn nếu JSON sai.
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định** — Khi dữ kiện đủ rõ, Python chọn một thao tác trên ref hiện tại. Kệ ảnh dùng Decision. Với quy chế không tách được theo hai khoảng năm đơn giản, Decision phân loại các lựa chọn thật. Chat xử lý tình huống còn thiếu bằng chứng.
+- **Đánh đổi** — Nếu gặp lại cùng trạng thái nhiều lần, Agent thử phục hồi rồi dừng để tránh lặp tốn phí. Giao diện đổi nhãn có thể cần thêm lượt chat.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
 > Gợi ý: chặn phần tử `opacity < 0.05`, phân giải nút trùng tên, đối soát Sổ 5 cột, dừng lại ở ô OTP.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định** — Gate và Browser Tools cùng xác định ref bằng vai trò, tên và vùng. Gate kiểm tra trường theo nhãn thật, Browser Tools kiểm tra kết nối và vân tay trước thao tác. Đối soát dùng mã phiếu, tem, người nhận, số tiền và trạng thái. Agent bàn giao OTP cho chủ thẻ.
+- **Đánh đổi** — Khi không xác định được vùng hoặc thiếu dữ kiện đã xác nhận, Agent phải quan sát lại hoặc dừng.
 
 ## 2. Số liệu đo trên 2 đề công khai
 
@@ -69,4 +69,4 @@ Ngày 14/12/2026, nhóm chạy `grade_local` tại commit `673dee7`. Cả ba lư
 > Dùng `python -m harness.runtime.inspect_run runs/<ten_thu_muc_luot_chay>` để đọc lại một lượt chạy.
 
 - **Lỗi gửi lại biểu mẫu ở quầy thu ngân** — Khi ghép thử ba phần trên `public_case_2`, trang vẫn đánh dấu nguồn ví và cam kết là lỗi sau khi điền đủ. Cổng an ninh chặn cả lần gửi đã sửa. Nhóm dùng chung quy tắc đối chiếu tem, tài khoản và tiền cọc trong `agent/payment.py`, kiểm tra lịch sử điền sau lần dựng lại và trạng thái ô cam kết. Khi chạy lại offline, màn thu ngân đạt `COMPLETED`. Cảnh báo mới hoặc lần gửi thứ ba vẫn bị chặn.
-- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** TODO
+- **Giới hạn** — Một giao dịch có thể đã ghi tiền nhưng chưa xuất hiện trong bản sao Sổ khi Agent đối soát. Giới hạn một lần thử lại vẫn có rủi ro. Hệ thống thật cần khóa chống xử lý trùng ở máy chủ và trạng thái giao dịch có thể tra cứu nhất quán.

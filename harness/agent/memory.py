@@ -252,6 +252,34 @@ def _update_form(snapshot: Snapshot, memory: dict[str, Any], ctx: Mapping[str, A
         memory["_form_dirty"] = False
 
 
+def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
+    """Giữ đoạn bằng chứng cần đọc sau khi đóng cận cảnh, tách khỏi dữ kiện thanh toán."""
+    rooms = len(memory["progress_log"].get("rooms_completed") or [])
+    if memory.get("_room") != rooms:
+        memory["_room"] = rooms
+        memory["_notes"] = {}
+        memory["_attempts"] = []
+        for key in ("_form_controls", "_form_errors", "_form_dirty", "_refill_start"):
+            memory.pop(key, None)
+    close = [r["name"] for r in snapshot.get("refs") or []
+             if r.get("role") == "button" and r.get("name", "").startswith("Cất lại:")]
+    if len(close) != 1:
+        return
+    title = close[0].casefold()
+    body = (snapshot.get("text") or "").rsplit("✕ Cất lại", 1)[-1].strip()
+    if not body:
+        return
+    notes = memory["_notes"]
+    if "tờ dặn" in title:
+        request = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp)[^\n]*:\s*([^\n]+)", body, re.I)
+        if request:
+            notes["request"] = request[1].strip()[:700]
+    elif "hồ sơ ấn bản" in title:
+        notes["profile"] = body[:1200]
+    elif "quy chế" in title:
+        notes["rules"] = body[:2400]
+
+
 def update_memory(
     snapshot: Snapshot,
     memory: dict[str, Any],
@@ -261,6 +289,7 @@ def update_memory(
     ensure_memory_structure(memory)
     text = str(snapshot.get("text") or "")
     step = int((ctx or {}).get("step_index") or 0)
+    _remember_closeup(snapshot, memory)
     _read_wallet(snapshot, memory, step)
     drawer = re.search(r"Ngăn kệ số\s*:\s*(\d)\b", text, re.I)
     if drawer:
