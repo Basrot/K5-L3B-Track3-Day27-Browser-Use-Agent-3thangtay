@@ -24,7 +24,16 @@ def _label_controls(page, items):
         field = field_of({**item, "name": label})
         if field == "password":
             control = page.get_by_label(label, exact=True)
-        elif field in ("member_id", "booking") and re.match(r"^(mã|id) ", fold(label)):
+        elif item.get("input_type") in ("", "text", "search"):
+            name = fold(label)
+            if re.fullmatch(r"(?:(?:số )?thẻ |tài khoản )?(?:bạn đọc|hội viên|độc giả|thành viên)", name):
+                field = "member_id"
+            elif re.fullmatch(r"(?:số )?(?:phiếu hẹn|lịch hẹn|đặt chỗ|booking)", name):
+                field = "booking"
+            elif field not in ("member_id", "booking") or not re.match(r"^(mã|id) ", name):
+                return {}
+            if item.get("autocomplete") == "one-time-code":
+                return {}
             control = page.get_by_role("textbox", name=label, exact=True)
         else:
             return {}

@@ -161,12 +161,67 @@ def options(item):
     return [s for s in item.get("options", []) if s.strip() and not re.match(r"^[—–-]|^Chọn ", s, re.I)]
 
 
+def conditional_pair(profile, rules):
+    """Chỉ quyết định khi đọc được trọn bộ quy tắc và các điều kiện có đủ dữ kiện."""
+    rows = [fold(line).rstrip(":") for line in profile.splitlines() if line.strip()]
+
+    def lookup(key):
+        return unique([rows[i + 1] for i, row in enumerate(rows[:-1]) if row == key])
+
+    material = unique([rows[i + 1] for i, key in enumerate(rows[:-1])
+                       if key in ("chất liệu", "loại nền", "vật liệu", "loại vật liệu")])
+    if not material:
+        return None
+    defaults, exceptions = set(), set()
+    started = False
+    for line in rules.splitlines():
+        text = fold(line)
+        if not text:
+            continue
+        if not started and not re.search(r"dùng|ngoại lệ|riêng|trừ|nếu|ưu tiên|phải|thay|tuy nhiên|không|" + re.escape(material), text):
+            continue
+        started = True
+        match = re.fullmatch(r"(.+?) (?:chỉ |phải )?dùng ([^.,]+?) (?:và (?:lưu|nhận) ở|tại) ([^.,]+)\.?", text)
+        if not match:
+            return None
+        subject, package, cabinet = match.groups()
+        if subject in (material, material + " thông thường"):
+            defaults.add((package, cabinet))
+            continue
+        if not subject.startswith("ngoại lệ: "):
+            if material in subject or re.search(r"nếu|trừ|riêng|không|ưu tiên|tất cả", subject):
+                return None
+            continue
+        condition = re.fullmatch(r"ngoại lệ: " + re.escape(material)
+                                 + r" có (.+?) (trên|dưới|ít nhất|tối đa) (\d+)(%?) và ((?:đã|chưa) .+)", subject)
+        if not condition:
+            return None
+        key, op, boundary, unit, status = condition.groups()
+        number = re.fullmatch(r"(\d{1,9})" + unit, lookup(key) or "")
+        state = unique([rows[i + 1] for i, name in enumerate(rows[:-1]) if name in ("tình trạng", "trạng thái")])
+        opposite = ("đã " if status.startswith("chưa ") else "chưa ") + status.split(" ", 1)[1]
+        if not number or len(boundary) > 9 or state not in (status, opposite):
+            return None
+        x, limit = int(number[1]), int(boundary)
+        if state == status and {"trên": x > limit, "dưới": x < limit,
+                                "ít nhất": x >= limit, "tối đa": x <= limit}[op]:
+            exceptions.add((package, cabinet))
+    return unique(list(exceptions or defaults)) if len(defaults) == 1 else None
+
+
 def classify(notes, item, values, tools):
     """Chỉ phân loại các phương án hiện có, không yêu cầu Decision sinh hành động."""
     labels = options(item)
     if not labels:
         return None
     rules = notes["rules"]
+    if "ngoại lệ" in fold(rules):
+        pair = conditional_pair(notes["profile"], rules)
+        if pair and ("package" not in values or fold(values["package"]) == pair[0]):
+            target = pair[1] if "package" in values else pair[0]
+            selected = unique([label for label in labels if fold(label) == target])
+            if selected:
+                return selected
     year = re.search(r"Năm xuất bản\s*:?\s*(\d{4})\b", notes["profile"], re.I)
     # Quy chế có hai khoảng năm đơn giản, cùng ranh giới, không có ngoại lệ.
     clauses = re.findall(r"^Ấn bản in (trước|từ) năm (\d{4})(?: trở đi)?: dùng ([^,\n]+), nhận tại ([^.\n]+)\.$",
