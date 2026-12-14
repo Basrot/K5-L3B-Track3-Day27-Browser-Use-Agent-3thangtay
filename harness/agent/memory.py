@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from harness.agent.discovery import learn, wallet_card
 from harness.agent.semantics import close_title, is_unlock, matches, slot_number
 from harness.agent.payment import PAYMENT_KEYS, confirmed_refill, payment_matches
 from harness.runtime.memory_schema import ensure_memory_structure, values_match
@@ -79,7 +80,7 @@ def _read_wallet(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
     refs = snapshot.get("refs") or []
     titles = [close_title(r) for r in refs if close_title(r)]
     if titles:
-        if len(titles) != 1 or not matches("wallet", titles[0]):
+        if len(titles) != 1 or not (matches("wallet", titles[0]) or wallet_card(text.rsplit("✕ Cất lại", 1)[-1])):
             return
     elif refs:
         if not any(matches("wallet", r.get("region")) for r in refs if r.get("role") == "button"):
@@ -189,6 +190,8 @@ def _update_stamp(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None
         candidates[:] = [x for x in candidates if x.get("key") != "selected_stamp"]
 
     book = re.search(r"(?:Gáy sách in mã tem\s*:|Mã tem (?:trên )?gáy(?: sách)?\s*:|Tem lưu chiểu in trên gáy\s*·\s*vị trí\s*\d+)\s*(LC-\d+)\b", text, re.I)
+    if not book and any(close_title(r) for r in snapshot.get("refs") or []):
+        book = re.search(r"·\s*vị trí\s*[1-9]\s*(LC-\d{2})\b", text.rsplit("✕ Cất lại", 1)[-1], re.I)
     if book and not any(code[1:] == book[1][3:] for code in memory.get("_failed_locks", {})):
         memory["_book_slot"] = slot_number(last.get("name"))
         _put_unverified(memory, "selected_stamp", book[1], step=step, exact_text=book[0])
@@ -284,8 +287,18 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
         memory["_room"] = rooms
         memory["_notes"] = {}
         memory["_attempts"] = []
+        memory["_visited"] = []
+        memory["_objects"] = {}
+        memory.pop("_observed_room", None)
+        memory.pop("_stalled", None)
+        memory.pop("_cycle_steps", None)
         for key in ("_failed_locks", "_book_slot", "_reviewed", "_form_controls", "_form_errors", "_form_dirty", "_refill_start"):
             memory.pop(key, None)
+    log = memory.get("tried_actions_log") or []
+    last = log[-1] if log else {}
+    if (last.get("action_type") == "click_ref" and last.get("region") == "Căn phòng"
+            and last.get("name") and last["name"] not in memory.setdefault("_visited", [])):
+        memory["_visited"].append(last["name"])
     close = [close_title(r) for r in snapshot.get("refs") or [] if close_title(r)]
     if len(close) != 1:
         return
@@ -294,15 +307,16 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
     if not body:
         return
     notes = memory["_notes"]
-    if matches("request", title):
+    role = learn(snapshot, memory, body, title)
+    if role == "request":
         request = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp|hãy tìm|yêu cầu|cần tìm)[^\n:]*:\s*(.+)", body, re.I | re.S)
-        description = request[1] if request else body
+        description = request[1] if request else re.sub(r"^[^\n:]{1,80}:\s*", "", body)
         description = re.split(r"\n\s*[—–]\s*", description)[0].strip()
         if description:
             notes["request"] = description[:700]
-    elif matches("profile", title):
+    elif role == "profile":
         notes["profile"] = body[:1200]
-    elif matches("rules", title):
+    elif role == "rules":
         notes["rules"] = body[:2400]
 
 

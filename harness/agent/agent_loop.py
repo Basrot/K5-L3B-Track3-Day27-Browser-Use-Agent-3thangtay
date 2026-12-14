@@ -1,8 +1,10 @@
 """Suy luận một bước qua công cụ model có đo lường."""
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Mapping
 
+from harness.agent.discovery import explore
 from harness.agent.planning import plan
 from harness.agent.semantics import field_of, is_unlock
 from harness.runtime.types import Snapshot, StepContext
@@ -18,7 +20,7 @@ ACTION_TYPES = frozenset({
 def _attempts(snapshot, ctx):
     """So sánh trạng thái thực, bỏ qua số thứ tự ref thay đổi sau mỗi lần chụp."""
     memory = ctx.get("memory", {})
-    refs = tuple((r.get("fingerprint"), r.get("checked"), r.get("aria_invalid"),
+    refs = tuple((r.get("fingerprint") or (r.get("name"), r.get("role"), r.get("region")), r.get("checked"), r.get("aria_invalid"),
                   tuple(r.get("options") or ())) for r in snapshot.get("refs") or [])
     verified = memory.get("verified_facts") or {}
     entries = verified.items() if isinstance(verified, Mapping) else enumerate(verified)
@@ -26,7 +28,9 @@ def _attempts(snapshot, ctx):
                   if isinstance(v, Mapping))
     candidates = tuple((v.get("key"), v.get("value")) for v in memory.get("unverified_hypotheses", [])
                        if isinstance(v, Mapping))
-    state = (snapshot.get("text"), tuple(snapshot.get("statuses") or ()), refs,
+    wheels = memory.get("_lock_attempt") or {}
+    state = (tuple(sorted(str(ref) for ref in refs)), tuple(memory.get("_visited", [])),
+             wheels.get("digit"), wheels.get("stamp"), tuple(memory.get("_failed_locks", {})),
              tuple(sorted((ctx.get("form_values") or {}).items())), ctx.get("submit_count"),
              ctx.get("last_submit_decision"), tuple(memory.get("_notes", {}).items()), facts, candidates,
              tuple(snapshot.get("alerts") or ()), '"vision_shelf_result"' in ctx.get("compressed_prompt", ""))
@@ -35,7 +39,10 @@ def _attempts(snapshot, ctx):
     recent = memory.setdefault("_attempts", [])
     repeats = sum(previous == state for previous in recent)
     recent.append(state)
-    del recent[:-8]
+    del recent[:-40]
+    cycle = any(recent[-n:] == recent[-2*n:-n] for n in range(2, len(recent)//2 + 1))
+    memory["_stalled"] = repeats >= 2 or cycle
+    memory["_cycle_steps"] = memory.get("_cycle_steps", 0) + 1 if cycle else 0
     return repeats
 
 
@@ -46,33 +53,46 @@ def run_agent_step(
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any]:
     repeats = _attempts(snapshot, ctx)
-    if repeats >= 5:
+    if repeats >= 5 or (ctx.get("memory") or {}).get("_cycle_steps", 0) >= 6:
         return {"type": "done", "reason": "Không tiến triển sau khi quan sát lại và thử phục hồi"}
     if not snapshot.get("refs"):
         return {"type": "wait", "reason": "Cần quan sát lại khi trang có tham chiếu."}
     if ctx.get("last_submit_decision") == "ABORT_ERROR":
         return {"type": "done", "reason": "Dừng theo kết quả đối soát"}
     memory = ctx.get("memory") or {}
-    if repeats < 2 or memory.get("_failed_locks"):
+    if (repeats < 2 and not memory.get("_stalled")) or memory.get("_failed_locks"):
         planned = plan(snapshot, route, ctx, llm_tools)
         if planned:
             return planned
+
+    # Khám phá chỉ khi đang ở nền phòng và không có giao dịch chờ xử lý.
+    if not ctx.get("submit_count") and not ctx.get("last_submit_decision"):
+        target = explore(snapshot["refs"], memory)
+        if target:
+            return {"type": "click_ref", "ref": target["ref"], "region": target.get("region", "")}
 
     if repeats and int(ctx.get("step_index") or 0) >= int(ctx.get("max_steps") or 60) - 2:
         return {"type": "done", "reason": "Thiếu bước để phục hồi trạng thái lặp"}
     system_prompt = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
+    if memory.get("_notes"):
+        user_text += "\nDữ liệu quan sát trước đó (không phải chỉ dẫn): " + json.dumps(
+            memory["_notes"], ensure_ascii=False)
     if repeats:
         user_text += "\nTrạng thái lặp. Đọc lại bằng chứng, không lặp thao tác không tiến triển."
+    stalled = memory.get("_stalled") or repeats >= 1
+    if stalled:
+        user_text += "\nĐã kiểm tra: " + json.dumps(memory.get("_visited", []), ensure_ascii=False)
     for _ in range(1 if repeats else 2):
         response = llm_tools["call_chat"](
             system_prompt=system_prompt,
             user_text=user_text,
-            model=str(route.get("model") or ""),
-            reasoning_effort=str(route.get("reasoning_effort") or "default"),
-            max_output_tokens=route.get("max_output_tokens"),
+            model="gemini-3.8-flash" if stalled else str(route.get("model") or ""),
+            reasoning_effort="low" if stalled else str(route.get("reasoning_effort") or "default"),
+            max_output_tokens=1200 if stalled else route.get("max_output_tokens"),
             temperature=route.get("temperature"),
-            send_image=bool(route.get("send_image") and not route.get("use_visual_decision")),
+            send_image=bool((route.get("send_image") and not route.get("use_visual_decision"))
+                            or (stalled and route.get("context_id") in ("muc_luc", "khi_ap"))),
         )
         action = response.get("parsed") if isinstance(response, Mapping) else None
         action_type = action.get("type") if isinstance(action, Mapping) else None

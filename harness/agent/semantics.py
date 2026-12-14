@@ -60,9 +60,9 @@ def field_of(item):
         if ac == "username" or re.search(r"thành viên|hội viên|bạn đọc|độc giả|(?:mã|số) thẻ", name):
             return "member_id"
     if role == "combobox":
-        if re.search(r"tem|mã (?:ấn bản|lưu chiểu)", name):
+        if re.search(r"tem|mã ấn bản|lưu chiểu|mã gáy", name):
             return "artifact_stamp"
-        if re.search(r"nguồn (?:ví|tiền|thanh toán)|chọn ví|ví thanh toán", name):
+        if re.search(r"nguồn (?:ví|tiền|thanh toán)|chọn ví|ví (?:thanh toán|sử dụng)", name):
             return "wallet_source"
         if re.search(r"bao gói|đóng gói|bao bì|vật liệu (?:bọc|gói)|phương thức bảo quản", name):
             return "package"
@@ -71,7 +71,7 @@ def field_of(item):
     if role == "checkbox" and re.search(r"cam kết|hoàn trả|trả (?:sách|đúng hạn)", name):
         return "return_pledge"
     if role == "button" and not close_title(item):
-        if re.search(r"thanh toán (?:tiền )?cọc|thử thanh toán lại|(?:nộp|chuyển|gửi|xác nhận) (?:tiền )?(?:đặt )?cọc|^đặt cọc$", name):
+        if re.search(r"^(?:nộp|gửi|chuyển|thanh toán) (?:tiền )?ký quỹ$|thanh toán (?:tiền )?cọc|thử thanh toán lại|(?:nộp|chuyển|gửi|xác nhận) (?:tiền )?(?:đặt )?cọc|^đặt cọc$", name):
             return "pay"
         if "otp" in name and "biên lai" not in name and re.search(r"xác nhận|gửi mã", name):
             return "otp_submit"
@@ -101,6 +101,8 @@ def room_for(refs):
 
 def slot_number(name):
     match = re.search(r"(?:\b(?:vị trí|ô|cuốn|số|slot|ngăn|quyển)\s*[:#-]?|#)\s*([1-9])$", fold(name))
+    if not match:
+        match = re.search(r"(?:thứ\s+|\[|\()([1-9])[\])]?$", fold(name))
     return int(match[1]) if match else None
 
 
@@ -110,6 +112,23 @@ def index_shelf(refs):
     if not 3 <= len(images) <= 9:
         return
     buttons = [r for r in refs if r["role"] == "button" and slot_number(r["name"])]
+    # Khi nhãn không có số, chỉ ghép ảnh nếu khung trùng duy nhất với một nút.
+    if not buttons and all(not slot_number(r["name"]) for r in images):
+        pairs = []
+        for image in images:
+            box = image.get("bbox") or {}
+            hits = [r for r in refs if r["role"] == "button" and r.get("bbox") == box
+                    and r.get("region") == image.get("region") and not field_of(r)]
+            if len(hits) != 1 or not box.get("width") or not box.get("height"):
+                return
+            pairs.append((image, hits[0]))
+        if len({r["ref"] for _, r in pairs}) != len(images):
+            return
+        pairs.sort(key=lambda pair: (pair[0]["bbox"]["y"], pair[0]["bbox"]["x"]))
+        for i, pair in enumerate(pairs, 1):
+            for item in pair:
+                item["name"] += f" · vị trí {i}"
+        return
     for group in (images, buttons):
         if sorted(slot_number(r["name"]) or 0 for r in group) != list(range(1, len(images) + 1)):
             return
