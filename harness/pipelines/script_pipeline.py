@@ -16,11 +16,6 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
         "detail": "Giao diện đăng nhập chưa sẵn sàng hoặc đã thay đổi.",
     }
     try:
-        kiosk = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-        if kiosk.count() == 1 and kiosk.is_visible():
-            kiosk.click(timeout=600)
-            wait_dom_settled(page, quiet_ms=80, timeout_ms=400)
-
         fields = {
             "member-id": "member_id",
             "member-password": "password",
@@ -31,6 +26,22 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
 
         # Playwright vẫn coi nút opacity:0 là visible. Dùng opacity hiệu dụng của DOM.
         raw = collect_raw(page, "login")
+        if raw.get("busy") or raw.get("pending_fetch"):
+            return fallback
+        name = "Trạm kiểm thẻ thành viên"
+        kiosk = page.get_by_role("button", name=name, exact=True)
+        count = kiosk.count()
+        if count:
+            matches = [it for it in raw["items"] if it["role"] == "button" and it["accessible_name"] == name]
+            if (count != 1 or len(matches) != 1 or float(matches[0]["opacity"]) < 0.05
+                    or not kiosk.is_visible() or not kiosk.is_enabled()):
+                return fallback
+            kiosk.click(timeout=600)
+            if not wait_dom_settled(page, quiet_ms=80, timeout_ms=400).get("settled"):
+                return {**fallback, "error_code": "TIMEOUT"}
+            raw = collect_raw(page, "login")
+            if raw.get("busy") or raw.get("pending_fetch"):
+                return fallback
         visible_ids = {
             item["native_id"] for item in raw["items"]
             if float(item["opacity"]) >= 0.05
@@ -49,9 +60,10 @@ def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, 
         for control_id, key in fields.items():
             controls[control_id].fill(str(credentials[key]), timeout=500)
         controls["btn-checkin-submit"].click(timeout=600)
-    except Exception:
+    except Exception as exc:
         # Giao diện có thể bị dựng lại giữa lúc kiểm tra và thao tác.
-        return {**fallback, "error_code": "STALE_REF"}
+        code = "TIMEOUT" if type(exc).__name__ == "TimeoutError" else "STALE_REF"
+        return {**fallback, "error_code": code}
 
     return {
         "ok": True,

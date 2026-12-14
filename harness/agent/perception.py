@@ -18,7 +18,13 @@ def observe_page(page: Any, seq: int) -> Snapshot:
     for quiet_ms in (25, 80, 80):
         state = wait_dom_settled(page, quiet_ms=quiet_ms, timeout_ms=1000)
         raw = collect_raw(page, snap_id)
-        if state.get("settled") and not raw.get("busy") and not raw.get("pending_fetch"):
+        if not state.get("settled") or raw.get("busy") or raw.get("pending_fetch"):
+            continue
+        tree = aria_tree(page)
+        # Một lần dựng lại giữa hai lần đọc có thể ghép cây AX mới với ref cũ.
+        # Đọc lại cũng cập nhật bảng ref của runtime cho lần thao tác kế tiếp.
+        latest = collect_raw(page, snap_id)
+        if latest == raw:
             break
     else:
         # Tránh thao tác trên các ref tạm thời của biểu mẫu đang dựng lại.
@@ -58,7 +64,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
         "snapshot_id": snap_id,
         "refs": refs,
         "text": str(raw.get("text") or "")[:MAX_SNAPSHOT_CHARS],
-        "ax_tree": aria_tree(page),
+        "ax_tree": tree,
         "alerts": list(raw.get("alerts") or []),
         "statuses": list(raw.get("statuses") or []),
         "url": str(raw.get("url") or ""),
