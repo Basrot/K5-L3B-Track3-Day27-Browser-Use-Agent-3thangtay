@@ -4,14 +4,14 @@ from __future__ import annotations
 import re
 
 from harness.agent.discovery import room_hint
-from harness.agent.semantics import room_for
+from harness.agent.semantics import room_for, shelf_images
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     refs = [ref for ref in snapshot.get("refs", []) if ref.get("opacity", 1.0) >= 0.05]
-    images = [r for r in refs if r.get("role") == "img"]
+    images = shelf_images(refs)
     # Runtime chỉ gom ảnh có nhãn kết thúc bằng "vị trí N". Các kệ khác
     # cần ảnh chụp của công cụ chat, không gửi danh sách ảnh rỗng.
     slots = [re.search(r"vị trí (\d)$", r.get("name", ""), re.I) for r in images]

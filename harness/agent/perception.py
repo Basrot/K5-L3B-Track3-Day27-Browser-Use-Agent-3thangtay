@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from harness.agent.semantics import index_shelf
+from harness.agent.editions import normalize_editions
 from harness.runtime.agent_dom import aria_tree, collect_raw, wait_dom_settled
 from harness.runtime.types import MAX_SNAPSHOT_CHARS, RefItem, Snapshot
 
@@ -65,7 +66,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
     return {
         "snapshot_id": snap_id,
         "refs": refs,
-        "text": str(raw.get("text") or "")[:MAX_SNAPSHOT_CHARS],
+        "text": normalize_editions(str(raw.get("text") or ""), tree)[:MAX_SNAPSHOT_CHARS],
         "ax_tree": tree,
         "alerts": list(raw.get("alerts") or []),
         "statuses": list(raw.get("statuses") or []),

@@ -16,7 +16,8 @@ def _label_controls(page, items):
     if len(boxes) != 3 or len(submits) != 1 or len({r["region"] for r in boxes + submits}) != 1:
         return {}
     submit = submits[0]["accessible_name"]
-    if not re.fullmatch(r"tiếp tục|đăng nhập|xác thực(?: danh tính)?|kiểm tra (?:thẻ|thông tin)|vào kho|đối chiếu|ghi danh", fold(submit)):
+    if not re.fullmatch(r"tiếp tục|(?:xác nhận )?đăng nhập|xác thực(?: danh tính)?|"
+                        r"kiểm tra (?:thẻ|thông tin|danh tính)|vào kho|đối chiếu|ghi danh", fold(submit)):
         return {}
     controls = {"btn-checkin-submit": page.get_by_role("button", name=submit, exact=True)}
     for item in boxes:

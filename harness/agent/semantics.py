@@ -131,9 +131,15 @@ def slot_number(name):
     return int(match[1]) if match else None
 
 
+def shelf_images(refs):
+    # Ảnh phóng to cùng tồn tại với kệ bên dưới, kể cả khi có cùng số ô.
+    return [r for r in refs if r.get("role") == "img"
+            and not fold(r.get("name")).endswith("(cận cảnh)")]
+
+
 def index_shelf(refs):
     """Ghép ảnh và nút bằng số công khai. Không dùng thứ tự DOM hay tên tệp."""
-    images = [r for r in refs if r["role"] == "img"]
+    images = shelf_images(refs)
     if not 3 <= len(images) <= 9:
         return
     buttons = [r for r in refs if r["role"] == "button" and slot_number(r["name"])]
