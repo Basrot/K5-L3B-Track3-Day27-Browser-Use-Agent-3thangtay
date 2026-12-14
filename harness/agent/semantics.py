@@ -73,6 +73,13 @@ def field_of(item):
             return "artifact_stamp"
         if re.search(r"nguồn (?:ví|tiền|thanh toán)|chọn ví|ví (?:thanh toán|sử dụng|trích tiền)", name):
             return "wallet_source"
+        # Nhãn bên ngoài có thể chỉ vật liệu dùng cho tủ hoặc ngược lại.
+        options = item.get("options") or []
+        hint = fold(options[0]).strip("—–- ") if options else ""
+        if re.fullmatch(r"chọn (?:ngăn tủ|khoang|ngăn nhận)", hint):
+            return "cabinet"
+        if re.fullmatch(r"chọn (?:phương thức|cách gói|bao bì)", hint):
+            return "package"
         if re.search(r"bao gói|đóng gói|bao bì|vật liệu (?:bọc|gói)|phương thức bảo quản", name):
             return "package"
         if re.search(r"ngăn|khoang|tủ (?:khí áp|lưu trữ)|vị trí lưu", name):

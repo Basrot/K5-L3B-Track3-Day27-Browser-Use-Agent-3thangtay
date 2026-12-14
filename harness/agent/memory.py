@@ -311,9 +311,10 @@ def _remember_closeup(snapshot: Snapshot, memory: dict[str, Any]) -> None:
     if role == "request":
         request = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp|hãy tìm|yêu cầu|cần tìm)[^\n:]*:\s*(.+)", body, re.I | re.S)
         description = request[1] if request else re.sub(r"^[^\n:]{1,80}:\s*", "", body)
-        description = re.split(r"\n\s*[—–]\s*", description)[0].strip()
+        # Giữ các dòng điều kiện phủ định dù bắt đầu bằng dấu gạch ngang.
+        description = re.sub(r"\n\s*[—–]\s*(?:bác thủ thư|ký tên|người gửi|tổ |ban )[^\n]*$", "", description, flags=re.I).strip()
         if description:
-            notes["request"] = description[:700]
+            notes["request"] = description[:1200]
     elif role == "profile":
         notes["profile"] = body[:1200]
     elif role == "rules":

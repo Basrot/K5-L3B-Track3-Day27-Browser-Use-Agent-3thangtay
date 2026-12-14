@@ -34,7 +34,8 @@ def learn(snapshot, memory, body, title):
     fields = {field_of(r) for r in refs}
     # Chỉ xét phần trợ năng của cận cảnh, tránh lấy danh sách ở nền trang.
     tree = snapshot.get("ax_tree") or ""
-    panel = tree.rpartition("Cất lại:")[2] if room_hint(snapshot, memory) == "khi_ap" else ""
+    active = tree.rpartition("Cất lại:")[2]
+    panel = active if room_hint(snapshot, memory) == "khi_ap" else ""
     terms = bool(re.search(r"(?m)^\s*- term:", panel) and re.search(r"(?m)^\s*- definition:", panel))
     listing = bool(re.search(r"(?m)^\s*- listitem:", panel))
     if any(is_unlock(b) for b in buttons) and any("bánh số" in b for b in buttons):
@@ -51,8 +52,12 @@ def learn(snapshot, memory, body, title):
         key = "terminal"
     elif re.search(r"·\s*vị trí\s*\d+\s*LC-\d+", body, re.I):
         return ""
-    elif room_hint(snapshot, memory) == "muc_luc" and re.search(r"\n\s*[—–]\s*\S[^\n]*$", body):
-        # Mảnh giấy có chữ ký trong phòng tìm sách, kể cả khi không có tiêu đề quen thuộc.
+    elif room_hint(snapshot, memory) == "muc_luc" and (
+            re.search(r"\n\s*[—–]\s*\S[^\n]*$", body)
+            or (len(re.findall(r"(?m)^\s*- paragraph:", active)) >= 2
+                and not re.search(r"ngăn kệ số|LC-\d+|bánh số", body, re.I)
+                and not re.search(r"(?m)^\s*- (?:img|combobox|textbox)\b", active))):
+        # Giấy nhiều đoạn có thể không có chữ ký hoặc tên vật thể quen thuộc.
         key = "request"
     elif terms != listing:
         key = "profile" if terms else "rules"

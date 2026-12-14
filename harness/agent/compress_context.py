@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
@@ -45,6 +46,23 @@ def compress_context(
             default_prompt = before + marker + json.dumps(
                 refs, ensure_ascii=False, separators=(",", ":")
             ) + closing + after
+
+    # Các cận cảnh chứa cả phần nền lặp lại. Chỉ bỏ phần đã có trong ảnh chụp hiện tại.
+    heading = "\nCác cận cảnh đã mở xem trong phòng hiện tại:\n"
+    before, marker, tail = default_prompt.partition(heading)
+    notes, closing, after = tail.partition("\nCác trường đã điền trên biểu mẫu hiện tại:")
+    if marker and closing:
+        visible = str(snapshot.get("text") or "")
+        compact = []
+        for block in re.split(r"\n(?=- \[[^\n]+\]: )", notes):
+            label, separator, content = block.partition("]: ")
+            if separator and content and content in visible and content in after:
+                continue
+            background, split, detail = content.partition("✕ Cất lại")
+            if separator and split and detail.strip() and visible.startswith(background):
+                block = label + separator + detail.strip()
+            compact.append(block)
+        default_prompt = before + marker + "\n".join(compact) + closing + after
 
     label = "\nLịch sử hành động gần nhất trong phòng:\n"
     before, marker, tail = default_prompt.partition(label)
