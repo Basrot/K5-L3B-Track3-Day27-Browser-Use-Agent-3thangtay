@@ -13,8 +13,10 @@ INVISIBLE_OPACITY = 0.05
 def observe_page(page: Any, seq: int) -> Snapshot:
     """Chờ DOM ổn định, chụp lại nếu trang bắt đầu cập nhật ngay lúc đọc."""
     snap_id = f"s{seq}"
-    for _ in range(3):
-        state = wait_dom_settled(page, quiet_ms=80, timeout_ms=1000)
+    # Runner đã chờ trước khi quan sát. Chỉ kéo dài khoảng lặng nếu lần
+    # kiểm tra đầu gặp thay đổi DOM, aria-busy hoặc yêu cầu đang chạy.
+    for quiet_ms in (25, 80, 80):
+        state = wait_dom_settled(page, quiet_ms=quiet_ms, timeout_ms=1000)
         raw = collect_raw(page, snap_id)
         if state.get("settled") and not raw.get("busy") and not raw.get("pending_fetch"):
             break
@@ -28,7 +30,8 @@ def observe_page(page: Any, seq: int) -> Snapshot:
 
     refs: list[RefItem] = []
     for it in raw["items"]:
-        if float(it.get("opacity", 1.0)) < INVISIBLE_OPACITY:
+        opacity = float(it.get("opacity", 1.0))
+        if opacity < INVISIBLE_OPACITY:
             continue
         refs.append({
             "ref": it["ref"],
@@ -46,7 +49,7 @@ def observe_page(page: Any, seq: int) -> Snapshot:
             "checked": it["checked"],
             "href": it["href"],
             "src": it["src"],
-            "opacity": float(it.get("opacity", 1.0)),
+            "opacity": opacity,
             "bbox": it["bbox"],
             "fingerprint": it["fingerprint"],
         })

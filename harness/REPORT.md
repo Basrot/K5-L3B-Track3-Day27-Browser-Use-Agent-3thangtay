@@ -24,7 +24,7 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 ### Quan sát và bộ nhớ — `agent/perception.py`, `agent/memory.py`
 
 - **Quyết định** — Script kiểm tra đủ các ô đăng nhập và nút gửi trước khi nhập. Nếu giao diện đổi, agent tiếp quản. Khi quan sát, agent chờ DOM ổn định và lọc các phần tử có opacity dưới 0,05. Bộ nhớ lưu bằng chứng từ thẻ ví, giữ mã tem ở dạng giả thuyết đến khi xác nhận mở khóa và đánh dấu biểu mẫu cần kiểm tra lại sau lỗi.
-- **Đánh đổi** — Mỗi lần quan sát cần ít nhất 80 ms yên lặng. Sau ba lần chờ mà trang vẫn bận, agent nhận danh sách thao tác trống để tránh chọn phần tử sắp bị thay thế.
+- **Đánh đổi** — Sau khi runtime chờ DOM, agent kiểm tra thêm 25 ms yên lặng. Nếu trang vẫn bận, hai lần thử tiếp theo yêu cầu 80 ms mỗi lần. Khi cả ba lần đều thất bại, agent trả về danh sách thao tác trống. Trên Chromium, thời gian quan sát trung vị của 20 lần đo ở trạm khí áp trên hai đề giảm từ 115,6 xuống 36,1 ms. Cả 10 lần kiểm tra khi đổi phương thức bao gói đều nhận đúng ngăn tủ và hai vùng xác nhận.
 
 ### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
 
