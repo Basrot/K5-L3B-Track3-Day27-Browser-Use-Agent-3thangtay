@@ -1,4 +1,4 @@
-# Tên nhóm: <Điền tên đội của bạn>
+# Tên nhóm: 3thangtay
 
 > Điền đủ 3 thành viên của nhóm, rồi `commit` và `push` lên nhánh mặc định **trước khi** đăng ký đội trên cổng nộp bài.
 
@@ -10,3 +10,5 @@
 | Nguyễn Gia Nam |26ai.namng@vinuni.edu.vn |2A202603761 |
 | Thiều Thế Ngọc |26ai.ngoctt@vinuni.edu.vn |2A202603788 |
 | Trần Trọng Đức Tài |26ai.taittd@vinuni.edu.vn|2A202603732 |
+
+
