@@ -83,9 +83,13 @@ def verify_outcome(
 
     # Bước 9.2: Phân loại banner qua tools["triage"](banner).
     triage_fn = tools.get("triage")
+    # Khi lệnh cũ còn trên màn hình, lời nhắn có thể trái với trạng thái
+    # thật. Đối chiếu sổ trước cả việc sửa form, không gửi lại theo banner.
+    fields = {control_field(r) for r in refs}
+    pending = any(r.get("role") == "button" and is_payment_retry(r.get("name")) for r in refs)
+    submitted_form = ctx.get("submit_count") == 1 and {"pay", *PAYMENT_KEYS} <= fields
     category = triage_fn(banner) if banner.strip() and callable(triage_fn) else "AMBIGUOUS_COMMIT"
-    # Nút gửi lại một lệnh đang treo yêu cầu đọc sổ, kể cả khi model hiểu sai banner.
-    if any(r.get("role") == "button" and is_payment_retry(r.get("name")) for r in refs):
+    if pending or submitted_form:
         category = "AMBIGUOUS_COMMIT"
     if category == "AUTH_HANDOFF_REQUIRED":
         return {
@@ -119,13 +123,22 @@ def verify_outcome(
     if not isinstance(rows, (list, tuple)):
         return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
                 "reason": "chưa có kết quả đọc sổ hợp lệ"}
-    paid_matches = [
-        row for row in rows
-        if isinstance(row, Mapping) and str(row.get("order_ref") or "").strip() == booking_code
-        and str(row.get("status") or "").strip().upper() == "PAID"
-        and payment_matches(memory, {"artifact_stamp": row.get("stamp"),
-                                     "receiver": row.get("receiver"), "amount": row.get("amount")})
-    ]
+    paid_matches = []
+    for row in rows:
+        if not isinstance(row, Mapping) or not str(row.get("order_ref") or "").strip():
+            return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
+                    "reason": "sổ có dòng không xác định được mã giao dịch"}
+        if str(row["order_ref"]).strip() != booking_code:
+            continue
+        status = str(row.get("status") or "").strip().upper()
+        if status == "FAILED":
+            continue
+        if status != "PAID" or not all(row.get(key) for key in ("stamp", "receiver", "amount")):
+            return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
+                    "reason": "giao dịch cùng mã còn treo hoặc thiếu dữ kiện"}
+        if payment_matches(memory, {"artifact_stamp": row["stamp"],
+                                    "receiver": row["receiver"], "amount": row["amount"]}):
+            paid_matches.append(row)
     if len(paid_matches) == 1:
         return {
             "category": "AMBIGUOUS_COMMIT",
@@ -133,12 +146,11 @@ def verify_outcome(
             "reason": "đối soát Sổ giao dịch khớp đủ 5 cột (PAID)",
         }
     if len(paid_matches) == 0:
-        # Phản hồi trống: chỉ sửa khi sổ chưa ghi nhận và form ba ô đã
+        # Chỉ sửa khi sổ chưa ghi nhận và form ba ô đã
         # được bổ sung cả nguồn tiền lẫn cam kết sau lần gửi đầu tiên.
-        if (not banner.strip() and ctx.get("submit_count") == 1
+        if (submitted_form and not pending
                 and len(memory.get("_retry_form") or []) == 3
-                and {"wallet_source", "return_pledge", "pay", *PAYMENT_KEYS}
-                <= {control_field(r) for r in refs}):
+                and {"wallet_source", "return_pledge"} <= fields):
             return {"category": "FIXABLE_FORM_ERROR", "decision": "FIX_FORM_AND_RESUBMIT",
                     "reason": "chưa có biên lai khớp, biểu mẫu vừa bổ sung nguồn ví và cam kết"}
         return {

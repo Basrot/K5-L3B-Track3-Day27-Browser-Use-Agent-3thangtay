@@ -16,7 +16,7 @@ def _label_controls(page, items):
     if len(boxes) != 3 or len(submits) != 1 or len({r["region"] for r in boxes + submits}) != 1:
         return {}
     submit = submits[0]["accessible_name"]
-    if not re.fullmatch(r"tiếp tục|đăng nhập|xác thực(?: danh tính)?|kiểm tra thẻ|vào kho|đối chiếu|ghi danh", fold(submit)):
+    if not re.fullmatch(r"tiếp tục|đăng nhập|xác thực(?: danh tính)?|kiểm tra (?:thẻ|thông tin)|vào kho|đối chiếu|ghi danh", fold(submit)):
         return {}
     controls = {"btn-checkin-submit": page.get_by_role("button", name=submit, exact=True)}
     for item in boxes:
@@ -26,9 +26,11 @@ def _label_controls(page, items):
             control = page.get_by_label(label, exact=True)
         elif item.get("input_type") in ("", "text", "search"):
             name = fold(label)
-            if re.fullmatch(r"(?:(?:số )?thẻ |tài khoản |số hiệu |định danh )?(?:bạn đọc|hội viên|độc giả|thành viên)", name):
+            if re.fullmatch(r"định danh khách(?: hàng)?|số thẻ cá nhân|"
+                            r"(?:(?:số )?thẻ |tài khoản |số hiệu |định danh )?(?:bạn đọc|hội viên|độc giả|thành viên)", name):
                 field = "member_id"
-            elif re.fullmatch(r"(?:số )?(?:phiếu hẹn|lịch hẹn|(?:đặt|giữ) chỗ|booking)|(?:mã|số) (?:tham chiếu )?cuộc hẹn", name):
+            elif re.fullmatch(r"số (?:lượt|phiên) (?:đăng ký|đặt lịch)|"
+                              r"(?:số )?(?:phiếu hẹn|lịch hẹn|(?:đặt|giữ) chỗ|booking)|(?:mã|số) (?:tham chiếu )?cuộc hẹn", name):
                 field = "booking"
             elif field not in ("member_id", "booking") or not re.match(r"^(mã|id) ", name):
                 return {}

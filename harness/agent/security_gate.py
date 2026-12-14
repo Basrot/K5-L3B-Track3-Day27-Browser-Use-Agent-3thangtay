@@ -135,7 +135,9 @@ def security_gate(
                 and {r.get("role") for r in invalid} == {"combobox", "checkbox"}
                 and all(r.get("checked") for r in invalid if r.get("role") == "checkbox")):
             return {"verdict": "BLOCK", "reason": "biểu mẫu còn lỗi chưa xử lý"}
-    if memory.get("_form_dirty") and not retry:
+    # Nút gửi lại riêng đã được xử lý ở trên. Với form hiện tại, quyền
+    # thử lại không thay thế bằng chứng điền đủ sau lần dựng lại mới nhất.
+    if memory.get("_form_dirty"):
         return {"verdict": "BLOCK", "reason": "chưa điền lại đủ biểu mẫu"}
 
     values = ctx.get("form_values") or {}

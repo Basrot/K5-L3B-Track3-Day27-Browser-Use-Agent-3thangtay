@@ -14,13 +14,13 @@ CLOSE = r"^(?:cất lại|đóng|đặt lại|thu lại|quay lại)\s*[:–—-]
 RECEIVER_LABEL = r"(?:số )?(?:tài khoản|tk) (?:tiếp nhận|nhận(?: tiền)?(?: cọc)?|thụ hưởng|đích)"
 RETRY_LABEL = r"^(?:chưa ghi nhận\s*[-–—]\s*)?(?:thử thanh toán lại|gửi lại lệnh (?:đặt )?cọc)$"
 OBJECTS = {
-    "login": r"(?:trạm|quầy|bàn|máy|cổng).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in|đối chiếu danh tính|ghi danh)|^đăng nhập|(?:thiết bị|máy).*kiểm tra.*(?:độc giả|bạn đọc|hội viên)",
+    "login": r"(?:trạm|quầy|bàn|máy|cổng|bục).*(?:thẻ|đăng nhập|tiếp nhận|xác thực|check.in|đối chiếu danh tính|ghi danh|kiểm danh)|^đăng nhập|(?:thiết bị|máy).*kiểm tra.*(?:độc giả|bạn đọc|hội viên)",
     "profile": r"hồ sơ|(?:thông tin|lý lịch|phiếu mô tả) (?:ấn bản|hiện vật|sách|vật phẩm|tài liệu)",
     "rules": r"quy chế|nội quy|quy định|quy tắc|hướng dẫn bảo quản",
     "terminal": r"điều khiển|điều phối|bảng thao tác|thiết lập tủ|trạm.*khí áp",
     "request": r"(?:tờ|lời|giấy|phiếu|thư|mảnh|ghi).*(?:dặn|nhắn|yêu cầu|thủ thư|ghi chú)",
     "drawer": r"(?:ngăn|hộc|tủ).*(?:thẻ|mục lục|tra cứu)",
-    "lamp": r"đèn|bật sáng|chiếu sáng",
+    "lamp": r"đèn|bật sáng|chiếu sáng|công tắc.*sáng",
     "lock": r"(?:hộp|ổ|chốt).*khóa|khóa (?:đồng|số)",
     "wallet": r"(?:khay|thẻ|ngăn|túi|hộp) ví\b|^ví (?:hội viên|thành viên|điện tử|cá nhân|bạn đọc)",
     "cashier": r"thu ngân|(?:quầy|máy|trạm|cổng).*(?:thanh toán|đặt cọc|nộp cọc)",
@@ -61,6 +61,10 @@ def field_of(item):
             return "receiver"
         if re.search(r"số tiền|(?:tiền|mức|khoản) (?:đặt cọc|cọc|bảo chứng)|giá trị cọc", name):
             return "amount"
+        if re.fullmatch(r"(?:mã|số) (?:lượt|phiên) đăng ký", name):
+            return "booking"
+        if re.fullmatch(r"(?:định danh|mã) khách(?: hàng)?", name):
+            return "member_id"
         if re.search(r"phiếu|giữ chỗ|đặt (?:chỗ|lịch)|(?:mã|số)(?: tham chiếu)? (?:cuộc )?(?:hẹn|lịch|đặt)|booking", name):
             return "booking"
         if ac == "username" or re.search(r"thành viên|hội viên|bạn đọc|độc giả|(?:mã|số) (?:thẻ|người dùng)", name):

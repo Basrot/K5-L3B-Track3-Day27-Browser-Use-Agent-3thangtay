@@ -454,7 +454,7 @@ def cashier(refs, ctx, close):
     pledge = controls.get("return_pledge")
     if pledge and not pledge.get("checked"):
         return action(pledge, "check_ref")
-    if memory.get("_form_dirty") and decision != "RETRY_SUBMIT_ONCE":
+    if memory.get("_form_dirty"):
         return None
     return action(controls["pay"])
 
