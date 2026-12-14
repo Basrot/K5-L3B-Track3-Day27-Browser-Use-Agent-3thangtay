@@ -59,8 +59,10 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
 | `public_case_1` | Bản nền (Baseline) | Kịch bản 1/4, model 0/12 | 0,13 / 0 / 0 / 0 | 350.943 / 353.176 / 189.284 | 0,0460893 / 0,0470068 / 0,0266027 | N/A | 3,8/100 |
-| `public_case_1` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
-| `public_case_2` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
+| `public_case_1` | **Bản hoàn thiện** | Kịch bản 4/4, model 12/12 | 1 / 1 / 1 / 1 | 0 / 0 / 0 | 0,0002 / 0,0002 / 0,0002 | 0,002 | 105/105 |
+| `public_case_2` | **Bản hoàn thiện** | Kịch bản 4/4, model 12/12 | 1 / 1 / 1 / 1 | 0 / 0 / 0 | 0,0002 / 0,0002 / 0,0002 | ≈ 0,00167 | 105/105 |
+
+Với mã nguồn `78a89df`, nhóm chạy `grade_local` trên hai đề công khai ngày 14/12/2026. Cả sáu lượt model thật đều qua đủ bốn phòng và không bị phạt. Mỗi lượt gọi `gemini-decision-1` hai lần để chọn sách và phân loại kết quả thanh toán. Ledger ghi 0 token vì công cụ này tính phí theo lượt gọi. Tổng chi phí chuẩn là 0,0012 USD. Điểm mỗi đề gồm 100 điểm và 5 điểm thưởng trong phép chấm cục bộ. Nhóm chưa chạy đề ẩn tại thời điểm đo.
 
 Ngày 14/12/2026, nhóm chạy `grade_local` tại commit `673dee7`. Cả ba lượt model thật đều quá hạn 240 giây. Bộ chấm ghi 0 phòng, 0 token và 0 USD cho mỗi lượt quá hạn. Các cột token và chi phí trong bảng dùng tổng token đầu vào và đầu ra cùng chi phí chuẩn từ `ledger.jsonl` trước khi từng lượt bị dừng. Tổng chi phí chuẩn đã ghi nhận là 0,1196988 USD.
 
